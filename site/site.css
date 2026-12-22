@@ -1,0 +1,225 @@
+:root {
+  --text: "Avenir Next", "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+  --display: "Iowan Old Style", Charter, Georgia, serif;
+  --edge: clamp(18px, 2.6vw, 40px);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #000;
+  color: var(--ink);
+  font: 400 15px/1.5 var(--text);
+  transition: background-color 400ms ease;
+  -webkit-font-smoothing: antialiased;
+}
+
+body[data-ink="light"] {
+  --ink: #f4f1ea;
+  --soft: rgb(244 241 234 / 0.68);
+}
+
+body[data-ink="dark"] {
+  --ink: #221f1a;
+  --soft: rgb(34 31 26 / 0.72);
+}
+
+#room {
+  position: relative;
+}
+
+#room canvas,
+#poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#poster {
+  object-fit: cover;
+}
+
+#room canvas {
+  opacity: 0;
+  outline: none;
+  touch-action: none;
+  transition: opacity 260ms ease;
+}
+
+#room canvas.shown {
+  opacity: 1;
+}
+
+#room:has(canvas.shown) #poster {
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
+header,
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px 40px;
+  padding-inline: var(--edge);
+}
+
+header {
+  align-items: baseline;
+  padding-block: 18px 14px;
+}
+
+footer {
+  align-items: flex-start;
+  min-height: 148px;
+  padding-block: 22px 26px;
+}
+
+a,
+button {
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.links a:hover,
+#views button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+}
+
+:is(a, button):focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 4px;
+}
+
+.mark {
+  font: 400 26px/1 var(--display);
+}
+
+.links,
+#shows {
+  display: flex;
+  gap: 24px;
+}
+
+.links a,
+#shows button {
+  color: var(--soft);
+}
+
+#shows button {
+  padding-block: 4px;
+  border-bottom: 1px solid transparent;
+}
+
+#shows button:hover,
+.links a:hover {
+  color: var(--ink);
+}
+
+#shows button[aria-current="true"] {
+  color: var(--ink);
+  border-color: currentcolor;
+}
+
+h1 {
+  font: 400 38px/1.1 var(--display);
+  margin-bottom: 8px;
+}
+
+#line {
+  max-width: 520px;
+}
+
+.aside {
+  text-align: right;
+}
+
+#views {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 20px;
+}
+
+#views:not(:empty) {
+  margin-bottom: 6px;
+}
+
+#views button {
+  text-decoration: underline;
+  text-decoration-color: var(--soft);
+  text-underline-offset: 0.35em;
+}
+
+#hint,
+#reading {
+  color: var(--soft);
+}
+
+#reading {
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 860px) {
+  header {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+
+  #shows {
+    order: 3;
+    flex-basis: 100%;
+    overflow-x: auto;
+    margin-inline: calc(-1 * var(--edge));
+    padding-inline: var(--edge);
+    scrollbar-width: none;
+  }
+
+  .links {
+    gap: 18px;
+  }
+
+  footer {
+    flex-direction: column;
+    min-height: 236px;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+
+  h1 {
+    font-size: 30px;
+  }
+
+  .aside {
+    text-align: left;
+  }
+
+  #views {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

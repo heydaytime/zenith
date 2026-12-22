@@ -1,0 +1,12 @@
+{
+  "clips": [
+    { "name": "earth", "show": "earth", "seconds": 5, "cmd": "sun:5,-60;view:16,22,5200,0,20", "then": "fly:33,21,1500,9,8,58", "keys": [], "after": 0, "length": 5.5, "loopFrom": 1.6, "loopTo": 4.4 },
+    { "name": "pottery", "show": "pottery", "seconds": 2, "cmd": "orbit:0.42,0.2,15", "then": "orbit:-0.38,0.11,9,8", "keys": [], "after": 0, "length": 5.5, "loopFrom": 1.8, "loopTo": 4.6 },
+    { "name": "magazine", "show": "magazine", "seconds": 7, "cmd": "", "then": "", "keys": ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "after": -3.1, "length": 5, "loopFrom": 0.3, "loopTo": 3.5 },
+    { "name": "water", "show": "water", "seconds": 6, "cmd": "rain:0.7", "then": "", "keys": [], "after": 0, "length": 4, "loopFrom": 0.5, "loopTo": 2.7 },
+    { "name": "galaxy", "show": "galaxy", "seconds": 5, "cmd": "orbit:0.4,0.5,10", "then": "fly:1.35,0.2,5,9,1,0,0.7", "keys": [], "after": 0, "length": 5.5, "loopFrom": 1.8, "loopTo": 4.6 },
+    { "name": "library", "show": "library", "seconds": 3, "cmd": "", "then": "", "keys": ["ArrowRight", "ArrowRight", "ArrowRight"], "after": -2.6, "length": 4, "loopFrom": 0, "loopTo": 0 },
+    { "name": "map", "show": "map", "seconds": 5, "cmd": "view:20,18,1.4", "then": "fly:32.2,29.4,4.4,6", "keys": [], "after": 0, "length": 5.5, "loopFrom": 0, "loopTo": 0 },
+    { "name": "sunrise", "show": "earth", "seconds": 5, "cmd": "sun:2,172;view:44,46,700,60,70", "then": "timelapse:0.1;fly:46,56,430,8,66,75", "keys": [], "after": 0, "length": 6, "loopFrom": 0, "loopTo": 0 }
+  ]
+}

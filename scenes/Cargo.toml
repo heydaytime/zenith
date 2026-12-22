@@ -1,0 +1,39 @@
+[package]
+name = "zenith-scenes"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["lab", "planet", "forge", "nebula", "atlas", "magazine", "diorama", "library", "pool", "pottery"]
+lab = ["dep:zenith-lab"]
+planet = ["dep:zenith-planet"]
+forge = ["dep:zenith-forge"]
+nebula = ["dep:zenith-nebula"]
+atlas = ["dep:zenith-atlas"]
+magazine = ["dep:zenith-magazine"]
+diorama = ["dep:zenith-diorama"]
+library = ["dep:zenith-library"]
+pool = ["dep:zenith-pool"]
+pottery = ["dep:zenith-pottery"]
+
+[dependencies]
+zenith-atlas = { path = "../atlas", optional = true }
+zenith-core = { path = "../core" }
+zenith-diorama = { path = "../diorama", optional = true }
+zenith-forge = { path = "../forge", optional = true }
+zenith-lab = { path = "../lab", optional = true }
+zenith-library = { path = "../library", optional = true }
+zenith-magazine = { path = "../magazine", optional = true }
+zenith-nebula = { path = "../nebula", optional = true }
+zenith-planet = { path = "../planet", optional = true }
+zenith-pool = { path = "../pool", optional = true }
+zenith-pottery = { path = "../pottery", optional = true }
+
+[dev-dependencies]
+zenith-headless = { path = "../headless" }
+
+[lints]
+workspace = true

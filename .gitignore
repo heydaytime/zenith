@@ -1,0 +1,8 @@
+/target*/
+/.tools/
+/dist*/
+/assets/cache/
+/reports/
+/*/tests/golden/failures/
+/node_modules/
+/bun.lock

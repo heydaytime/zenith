@@ -1,0 +1,18 @@
+[package]
+name = "zenith-pottery"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+zenith-core = { path = "../core" }
+zenith-pbr = { path = "../pbr" }
+zenith-post = { path = "../post" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+zenith-headless = { path = "../headless" }
+
+[lints]
+workspace = true

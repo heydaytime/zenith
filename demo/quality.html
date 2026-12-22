@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <title>Zenith quality</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0c0b08; color: #9a8f7e; font: 12px ui-monospace, monospace; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      #status { position: fixed; left: 12px; bottom: 8px; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <canvas id="zenith" tabindex="0" aria-label="The quality governor under test"></canvas>
+    <pre id="status">loading</pre>
+    <script type="module" src="./quality.js"></script>
+  </body>
+</html>

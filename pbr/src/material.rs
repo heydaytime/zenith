@@ -1,0 +1,230 @@
+use zenith_core::assets::{AssetServer, Fallback, TextureHandle};
+use zenith_core::mesh::MeshData;
+use zenith_core::wgpu;
+
+pub const FLAG_NORMAL_MAP: u32 = 1;
+pub const FLAG_ALPHA_MASK: u32 = 2;
+pub const FLAG_DOUBLE_SIDED: u32 = 4;
+
+pub fn gltf_tangents(mesh: &mut MeshData) {
+    mesh.compute_tangents();
+    for vertex in &mut mesh.vertices {
+        vertex.tangent[3] = -vertex.tangent[3];
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum TextureSource {
+    Asset(TextureHandle),
+    View(wgpu::TextureView),
+}
+
+impl TextureSource {
+    fn view<'a>(
+        source: Option<&'a Self>,
+        assets: &'a AssetServer,
+        fallback: Fallback,
+    ) -> &'a wgpu::TextureView {
+        match source {
+            Some(Self::Asset(handle)) => assets.texture(*handle),
+            Some(Self::View(view)) => view,
+            None => &assets.fallback(fallback).view,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MaterialTextures {
+    pub base_color: Option<TextureSource>,
+    pub metallic_roughness: Option<TextureSource>,
+    pub normal: Option<TextureSource>,
+    pub occlusion: Option<TextureSource>,
+    pub emissive: Option<TextureSource>,
+}
+
+impl MaterialTextures {
+    pub(crate) fn views<'a>(&'a self, assets: &'a AssetServer) -> [&'a wgpu::TextureView; 5] {
+        [
+            TextureSource::view(self.base_color.as_ref(), assets, Fallback::White),
+            TextureSource::view(self.metallic_roughness.as_ref(), assets, Fallback::White),
+            TextureSource::view(self.normal.as_ref(), assets, Fallback::FlatNormal),
+            TextureSource::view(self.occlusion.as_ref(), assets, Fallback::White),
+            TextureSource::view(self.emissive.as_ref(), assets, Fallback::White),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AlphaMode {
+    Opaque,
+    Mask(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sampling {
+    pub address_u: wgpu::AddressMode,
+    pub address_v: wgpu::AddressMode,
+    pub mag_filter: wgpu::FilterMode,
+    pub min_filter: wgpu::FilterMode,
+    pub mipmap_filter: wgpu::MipmapFilterMode,
+}
+
+impl Default for Sampling {
+    fn default() -> Self {
+        Self {
+            address_u: wgpu::AddressMode::Repeat,
+            address_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        }
+    }
+}
+
+impl Sampling {
+    pub(crate) fn sampler(self, device: &wgpu::Device) -> wgpu::Sampler {
+        let filtered = self.mag_filter == wgpu::FilterMode::Linear
+            && self.min_filter == wgpu::FilterMode::Linear
+            && self.mipmap_filter == wgpu::MipmapFilterMode::Linear;
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("pbr.material"),
+            address_mode_u: self.address_u,
+            address_mode_v: self.address_v,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: self.mag_filter,
+            min_filter: self.min_filter,
+            mipmap_filter: self.mipmap_filter,
+            anisotropy_clamp: if filtered { 16 } else { 1 },
+            ..Default::default()
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MaterialDesc {
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    pub emissive_strength: f32,
+    pub normal_scale: f32,
+    pub occlusion_strength: f32,
+    pub alpha: AlphaMode,
+    pub double_sided: bool,
+    pub textures: MaterialTextures,
+    pub sampling: Sampling,
+}
+
+impl Default for MaterialDesc {
+    fn default() -> Self {
+        Self {
+            base_color: [1.0; 4],
+            metallic: 1.0,
+            roughness: 1.0,
+            emissive: [0.0; 3],
+            emissive_strength: 1.0,
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: MaterialTextures::default(),
+            sampling: Sampling::default(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuMaterial {
+    base_color: [f32; 4],
+    emissive: [f32; 3],
+    emissive_strength: f32,
+    metallic: f32,
+    roughness: f32,
+    normal_scale: f32,
+    occlusion_strength: f32,
+    alpha_cutoff: f32,
+    flags: u32,
+    pad: [u32; 2],
+}
+
+impl MaterialDesc {
+    pub fn masked(&self) -> bool {
+        matches!(self.alpha, AlphaMode::Mask(_))
+    }
+
+    pub(crate) fn gpu(&self) -> GpuMaterial {
+        let mut flags = 0;
+        if self.textures.normal.is_some() {
+            flags |= FLAG_NORMAL_MAP;
+        }
+        let alpha_cutoff = match self.alpha {
+            AlphaMode::Opaque => 0.0,
+            AlphaMode::Mask(cutoff) => {
+                flags |= FLAG_ALPHA_MASK;
+                cutoff
+            }
+        };
+        if self.double_sided {
+            flags |= FLAG_DOUBLE_SIDED;
+        }
+        GpuMaterial {
+            base_color: self.base_color,
+            emissive: self.emissive,
+            emissive_strength: self.emissive_strength,
+            metallic: self.metallic,
+            roughness: self.roughness,
+            normal_scale: self.normal_scale,
+            occlusion_strength: self.occlusion_strength,
+            alpha_cutoff,
+            flags,
+            pad: [0; 2],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Variant {
+    pub masked: bool,
+    pub double_sided: bool,
+}
+
+impl Variant {
+    pub const ALL: [Self; 4] = [
+        Self {
+            masked: false,
+            double_sided: false,
+        },
+        Self {
+            masked: true,
+            double_sided: false,
+        },
+        Self {
+            masked: false,
+            double_sided: true,
+        },
+        Self {
+            masked: true,
+            double_sided: true,
+        },
+    ];
+
+    pub fn of(desc: &MaterialDesc) -> Self {
+        Self {
+            masked: desc.masked(),
+            double_sided: desc.double_sided,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        usize::from(self.masked) + 2 * usize::from(self.double_sided)
+    }
+
+    pub fn cull(self) -> Option<wgpu::Face> {
+        (!self.double_sided).then_some(wgpu::Face::Back)
+    }
+
+    pub fn constants(self) -> [(&'static str, f64); 1] {
+        [("ALPHA_MASK", if self.masked { 1.0 } else { 0.0 })]
+    }
+}

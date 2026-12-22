@@ -1,0 +1,48 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: Swatinem/rust-cache@v2
+      - run: bun install
+      - run: bun tools/bootstrap.ts --tools
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p zenith-web --target wasm32-unknown-unknown -- -D warnings
+      - run: bun tools/build.ts
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run docs
+
+  quick-start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libwayland-dev libxkbcommon-dev
+      - run: cargo build --release -p zenith-view -p zenith-shot
+      - if: runner.os != 'Windows'
+        run: cargo run --release -p zenith-shot -- --scene pottery --size 960x540 --frames 60 --out pottery.png

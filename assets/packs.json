@@ -1,0 +1,23 @@
+{
+  "url": "https://github.com/heydaytime/zenith/releases/download/assets-1",
+  "packs": [
+    {
+      "name": "earth",
+      "file": "zenith-earth.tar",
+      "bytes": 54830080,
+      "sha256": "1f5754283fae06d429fc34162bd8d1f3c1ecb510d76f8ccfceb1a70d5f2e1057"
+    },
+    {
+      "name": "earth-tiles",
+      "file": "zenith-earth-tiles.tar",
+      "bytes": 221919744,
+      "sha256": "6d1a696ff28bff7681d62da10507d818c829231ece9f4d635bbcf051914f6d39"
+    },
+    {
+      "name": "earth-ktx2",
+      "file": "zenith-earth-ktx2.tar",
+      "bytes": 30833152,
+      "sha256": "5a62a0b9d2696e8a7d50dde2cd8a2d1d4c5e63e95c87ea5a34b3c983a7537caf"
+    }
+  ]
+}

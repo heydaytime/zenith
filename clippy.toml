@@ -1,0 +1,8 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+disallowed-methods = [
+    { path = "wgpu::Device::create_render_pipeline", reason = "it stalls the browser's GPU thread while the shader compiles; use Gpu::render_pipeline" },
+    { path = "wgpu::Device::create_compute_pipeline", reason = "it stalls the browser's GPU thread while the shader compiles; use Gpu::compute_pipeline" },
+]

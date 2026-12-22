@@ -1,0 +1,19 @@
+{
+  "name": "zenith",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "bun tools/bootstrap.ts",
+    "build": "bun tools/build.ts",
+    "serve": "bun tools/serve.ts",
+    "typecheck": "tsc -p tools/tsconfig.json && tsc -p demo/tsconfig.json && tsc -p site/tsconfig.json",
+    "docs": "bun tools/docs.ts",
+    "lint": "oxlint --type-aware --deny-warnings demo site tools"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  }
+}

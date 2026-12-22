@@ -1,0 +1,20 @@
+[package]
+name = "zenith-pbr"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+thiserror.workspace = true
+zenith-core = { path = "../core" }
+zenith-post = { path = "../post" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster.workspace = true
+zenith-headless = { path = "../headless" }
+
+[lints]
+workspace = true

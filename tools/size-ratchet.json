@@ -1,0 +1,32 @@
+{
+  "atlas": {
+    "brotliBytes": 191461
+  },
+  "atlas,diorama,lab,library,magazine,nebula,planet,pool,pottery": {
+    "brotliBytes": 421917
+  },
+  "atlas,diorama,library,magazine,nebula,planet,pool,pottery": {
+    "brotliBytes": 397837
+  },
+  "default": {
+    "brotliBytes": 539961
+  },
+  "diorama,library,magazine,planet": {
+    "brotliBytes": 293196
+  },
+  "forge": {
+    "brotliBytes": 320029
+  },
+  "lab": {
+    "brotliBytes": 191835
+  },
+  "magazine": {
+    "brotliBytes": 204708
+  },
+  "nebula": {
+    "brotliBytes": 181824
+  },
+  "planet": {
+    "brotliBytes": 212199
+  }
+}

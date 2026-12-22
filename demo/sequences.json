@@ -1,0 +1,13 @@
+{
+  "lab": [
+    { "at": 1, "drag": [-360, 0, 2.5] },
+    { "at": 4, "wheel": [-400, 1.2] },
+    { "at": 6, "drag": [240, 80, 2] },
+    { "at": 8.5, "wheel": [400, 1.2] }
+  ],
+  "planet": [
+    { "at": 0, "command": "sun", "values": [22, -68] },
+    { "at": 0, "command": "view", "values": [24, -78, 1400, 0] }
+  ],
+  "nebula": [{ "at": 0, "command": "count", "values": [4000000] }]
+}

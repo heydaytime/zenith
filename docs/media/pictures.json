@@ -1,0 +1,22 @@
+{
+  "earth-dusk": { "scene": "planet", "frames": 260, "commands": ["drift=0", "sun=5,-60", "view=10,20,9000,0,12"] },
+  "earth-sunrise": { "scene": "planet", "frames": 260, "commands": ["drift=0", "sun=6,170", "view=46,50,430,64,74"] },
+  "earth-mediterranean": { "scene": "planet", "frames": 260, "commands": ["drift=0", "sun=25,-20", "view=36,16,1600,60,45", "exposure=0.35"] },
+  "earth-night": { "scene": "planet", "frames": 260, "commands": ["drift=0", "sun=-10,-120", "view=44,8,900,20,58"] },
+  "map-nile": { "scene": "atlas", "frames": 260, "commands": ["view=33.5,28.6,3.2"] },
+  "galaxy": { "scene": "nebula", "frames": 300, "commands": ["count=4000000", "orbit=0.75,0.62,8.5", "bloom=0.03"] },
+  "pool": { "scene": "pool", "frames": 300, "commands": [] },
+  "pottery": { "scene": "pottery", "frames": 120, "commands": [] },
+  "pottery-jars": { "scene": "pottery", "frames": 120, "commands": ["orbit=-0.35,0.12,8.5"] },
+  "magazine": { "show": "magazine", "seconds": 7, "keys": ["ArrowRight"], "after": 0.9 },
+  "magazine-cover": { "show": "magazine", "seconds": 2.5, "keys": [], "after": 0.9 },
+  "magazine-turning": { "show": "magazine", "seconds": 7, "keys": ["ArrowRight", "ArrowRight"], "after": 0.17 },
+  "library": { "show": "library", "seconds": 4, "keys": [], "after": 0.9 },
+  "paper": { "show": "paper", "seconds": 6, "keys": [], "after": 0.9 },
+  "fixture-cover": { "print": "cover", "size": "1024x1365", "to": "magazine/tests/fixtures/cover.webp" },
+  "fixture-page1": { "print": "page1", "size": "1024x1365", "to": "magazine/tests/fixtures/page1.webp" },
+  "fixture-page2": { "print": "page2", "size": "1024x1365", "to": "magazine/tests/fixtures/page2.webp" },
+  "fixture-page3": { "print": "page3", "size": "1024x1365", "to": "magazine/tests/fixtures/page3.webp" },
+  "fixture-page4": { "print": "page4", "size": "1024x1365", "to": "magazine/tests/fixtures/page4.webp" },
+  "fixture-spine": { "print": "spine", "size": "112x1365", "to": "magazine/tests/fixtures/spine.webp" }
+}

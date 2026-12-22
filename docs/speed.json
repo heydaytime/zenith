@@ -1,0 +1,47 @@
+{
+  "adapter": "Apple M5 Max",
+  "rows": [
+    {
+      "what": "Earth, with its air and streamed ground",
+      "gpuMs": [
+        0.8,
+        2.8
+      ]
+    },
+    {
+      "what": "Pottery: soft shadows, reflected room, depth of field",
+      "gpuMs": [
+        1.59,
+        5.32
+      ]
+    },
+    {
+      "what": "Magazine, open on the table",
+      "gpuMs": [
+        1.36,
+        5.07
+      ]
+    },
+    {
+      "what": "Galaxy of four million particles",
+      "gpuMs": [
+        2.9,
+        4.93
+      ]
+    },
+    {
+      "what": "Water",
+      "gpuMs": [
+        0.93,
+        3.66
+      ]
+    },
+    {
+      "what": "3.7-gigapixel map",
+      "gpuMs": [
+        0.04,
+        0.17
+      ]
+    }
+  ]
+}

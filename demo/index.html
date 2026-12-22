@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Zenith</title>
+    <link rel="stylesheet" href="./demo.css" />
+  </head>
+  <body>
+    <canvas id="zenith" tabindex="0" aria-label="Zenith render view"></canvas>
+    <canvas id="hud-canvas" aria-hidden="true"></canvas>
+    <pre id="hud" aria-live="polite">loading</pre>
+    <div id="rec" hidden><span class="dot"></span>REC</div>
+    <nav id="controls" aria-label="Scene and quality" hidden>
+      <div id="scenes" class="group" role="group" aria-label="Scene"></div>
+      <div class="group" role="group" aria-label="Quality">
+        <label class="field">
+          <span>Quality</span>
+          <select id="quality">
+            <option value="auto">Auto</option>
+            <option value="full">Full</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+            <option value="minimum">Minimum</option>
+          </select>
+        </label>
+        <button id="toggle-hud" type="button" aria-pressed="true">HUD</button>
+        <button id="toggle-record" type="button" aria-pressed="false">Record</button>
+      </div>
+    </nav>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

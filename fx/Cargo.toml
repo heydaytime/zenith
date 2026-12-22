@@ -1,0 +1,18 @@
+[package]
+name = "zenith-fx"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+thiserror.workspace = true
+zenith-core = { path = "../core" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,70 @@
+[package]
+name = "zenith-web"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["lab", "planet", "forge", "nebula", "atlas", "magazine", "diorama", "library", "pool", "pottery"]
+lab = ["zenith-scenes/lab"]
+planet = ["zenith-scenes/planet"]
+forge = ["zenith-scenes/forge"]
+nebula = ["zenith-scenes/nebula"]
+atlas = ["zenith-scenes/atlas"]
+magazine = ["zenith-scenes/magazine"]
+diorama = ["zenith-scenes/diorama"]
+library = ["zenith-scenes/library"]
+pool = ["zenith-scenes/pool"]
+pottery = ["zenith-scenes/pottery"]
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "DomRectReadOnly",
+    "Element",
+    "ErrorEvent",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "ImageBitmap",
+    "IntersectionObserver",
+    "IntersectionObserverEntry",
+    "KeyboardEvent",
+    "Location",
+    "MessageEvent",
+    "MouseEvent",
+    "OffscreenCanvas",
+    "Performance",
+    "PointerEvent",
+    "ResizeObserver",
+    "ResizeObserverBoxOptions",
+    "ResizeObserverEntry",
+    "ResizeObserverOptions",
+    "ResizeObserverSize",
+    "Response",
+    "TouchEvent",
+    "Url",
+    "VisibilityState",
+    "WheelEvent",
+    "Window",
+    "Worker",
+] }
+zenith-core = { path = "../core" }
+zenith-scenes = { path = "../scenes", default-features = false }
+
+[lints]
+workspace = true

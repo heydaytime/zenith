@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Zenith benchmark</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23101418'/%3E%3Cpath d='M16 2a14 14 0 0 0 0 28 20 20 0 0 1 0-28' fill='%233f7fc4'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./bench.css" />
+  </head>
+  <body>
+    <canvas id="zenith" tabindex="0" aria-label="Zenith render view"></canvas>
+    <canvas id="hud-canvas" aria-hidden="true"></canvas>
+    <main id="sheet">
+      <header>
+        <h1>Zenith benchmark</h1>
+        <p>
+          Each scene runs for a few seconds on this graphics card. Headroom then draws several frames for each refresh of the
+          screen until it falls behind, which shows how much power is left.
+        </p>
+        <p id="status" aria-live="polite">loading</p>
+      </header>
+      <form id="setup">
+        <fieldset id="scene-list">
+          <legend>Scenes</legend>
+        </fieldset>
+        <label>Seconds <input id="seconds" type="number" min="1" max="600" value="10" inputmode="numeric" /></label>
+        <label>Size <input id="size" type="text" placeholder="viewport" pattern="\d+x\d+" /></label>
+        <label class="check"><input id="headroom" type="checkbox" checked /> Headroom</label>
+        <button id="run" type="submit">Run</button>
+      </form>
+      <section id="results" hidden>
+        <table id="summary">
+          <thead>
+            <tr>
+              <th scope="col">Scene</th>
+              <th scope="col">Size</th>
+              <th scope="col">Frame p50 / p95 / p99</th>
+              <th scope="col">Dropped</th>
+              <th scope="col">CPU</th>
+              <th scope="col">GPU busy</th>
+              <th scope="col">Headroom</th>
+              <th scope="col">GPU at capacity</th>
+              <th scope="col">Memory</th>
+              <th scope="col">LoAF</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <table id="passes">
+          <thead>
+            <tr>
+              <th scope="col">Scene</th>
+              <th scope="col">Pass</th>
+              <th scope="col">GPU busy mean</th>
+              <th scope="col">p50 / p95</th>
+              <th scope="col">Mean at capacity</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <dl id="facts"></dl>
+        <p class="note">
+          GPU busy is the timestamp span per pass at whatever clock the GPU runs. At one frame per refresh Apple GPUs
+          clock down, so it overstates cost; headroom renders k frames per refresh until the refresh p95 degrades by 10%
+          and is the throughput measure.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="./bench.js"></script>
+  </body>
+</html>

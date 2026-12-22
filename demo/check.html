@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Zenith runtime checks</title>
+    <style>
+      body {
+        margin: 0;
+        background: #05060a;
+        color: #eef1f6;
+        font: 12px/1.5 ui-monospace, Menlo, monospace;
+      }
+      canvas {
+        display: block;
+        width: 640px;
+        height: 360px;
+        touch-action: none;
+      }
+      #pair {
+        display: flex;
+        gap: 8px;
+      }
+      #pair canvas {
+        width: 320px;
+        height: 180px;
+      }
+      #spacer {
+        height: 3000px;
+      }
+      #log {
+        position: fixed;
+        right: 8px;
+        top: 8px;
+        width: 520px;
+        margin: 0;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="pair">
+      <canvas id="test"></canvas>
+      <canvas id="control"></canvas>
+    </div>
+    <canvas id="live"></canvas>
+    <div id="spacer"></div>
+    <pre id="log">running</pre>
+    <script type="module" src="./check.js"></script>
+  </body>
+</html>
