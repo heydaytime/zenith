@@ -16,6 +16,7 @@ zune-core.workspace = true
 zune-jpeg.workspace = true
 
 [dev-dependencies]
+wgpu = { workspace = true, features = ["counters"] }
 bytemuck.workspace = true
 
 [lints]

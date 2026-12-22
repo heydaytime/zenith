@@ -111,8 +111,6 @@ pub enum GraphError {
     TooManyPasses { count: usize, max: usize },
     #[error("pass handle does not belong to this graph")]
     ForeignHandle,
-    #[error("GPU timestamp readback failed")]
-    TimerReadback,
     #[error(transparent)]
     Pass(#[from] PassError),
     #[error(transparent)]

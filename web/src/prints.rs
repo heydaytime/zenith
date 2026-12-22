@@ -9,6 +9,7 @@ pub(crate) struct PrintCopy {
     copy: Function,
     source: Object,
     destination: Object,
+    origin: Array,
     size: Array,
 }
 
@@ -31,11 +32,14 @@ impl PrintCopy {
         let destination = Object::new();
         set(&destination, "mipLevel", &JsValue::from(0))?;
         set(&destination, "colorSpace", &JsValue::from_str("srgb"))?;
+        let origin = Array::of2(&JsValue::from(0), &JsValue::from(0));
+        set(&destination, "origin", &origin)?;
         Ok(Self {
             queue,
             copy,
             source,
             destination,
+            origin,
             size: Array::of2(&JsValue::from(0), &JsValue::from(0)),
         })
     }
@@ -44,6 +48,7 @@ impl PrintCopy {
         &self,
         canvas: &OffscreenCanvas,
         texture: &wgpu::Texture,
+        [left, top]: [u32; 2],
         premultiplied: bool,
     ) -> Result<(), JsValue> {
         let texture = texture
@@ -56,6 +61,8 @@ impl PrintCopy {
             "premultipliedAlpha",
             &JsValue::from_bool(premultiplied),
         )?;
+        self.origin.set(0, JsValue::from(left));
+        self.origin.set(1, JsValue::from(top));
         self.size.set(0, JsValue::from(canvas.width()));
         self.size.set(1, JsValue::from(canvas.height()));
         let copied = self

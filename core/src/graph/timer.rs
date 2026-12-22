@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use super::error::GraphError;
 use crate::Gpu;
 use crate::frame::{FrameStats, MAX_TIMED_PASSES};
 use crate::gpu::OptionalFeature;
@@ -19,7 +18,6 @@ const COMPLETE: u8 = 3;
 const RESOLVED: u8 = 4;
 const MAPPING: u8 = 5;
 const MAPPED: u8 = 6;
-const FAILED: u8 = 7;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TimingSlot<'a> {
@@ -200,10 +198,9 @@ impl GpuTimer {
             readback
                 .buffer
                 .map_async(wgpu::MapMode::Read, 0..readback.bytes(), move |result| {
-                    state.store(
-                        if result.is_ok() { MAPPED } else { FAILED },
-                        Ordering::Release,
-                    );
+                    if result.is_ok() {
+                        state.store(MAPPED, Ordering::Release);
+                    }
                 });
         }
         if let Some(index) = queries.recording.take() {
@@ -213,23 +210,20 @@ impl GpuTimer {
         }
     }
 
-    pub(crate) fn collect(&mut self, stats: &mut FrameStats) -> Result<(), GraphError> {
+    pub(crate) fn collect(&mut self, stats: &mut FrameStats) {
         let generation = self.generation;
         let Some(queries) = self.queries.as_mut() else {
-            return Ok(());
+            return;
         };
         for readback in &mut queries.readbacks {
-            match readback.state.load(Ordering::Acquire) {
-                MAPPED => {}
-                FAILED => return Err(GraphError::TimerReadback),
-                _ => continue,
+            if readback.state.load(Ordering::Acquire) != MAPPED {
+                continue;
             }
             let passes = readback.passes as usize;
             {
-                let view = readback
-                    .buffer
-                    .get_mapped_range(0..readback.bytes())
-                    .map_err(|_| GraphError::TimerReadback)?;
+                let Ok(view) = readback.buffer.get_mapped_range(0..readback.bytes()) else {
+                    continue;
+                };
                 exclusive_ticks(
                     view.as_chunks::<16>().0,
                     readback.written,
@@ -243,7 +237,6 @@ impl GpuTimer {
                 stats.record_gpu(queries.scratch[..passes].iter().copied());
             }
         }
-        Ok(())
     }
 }
 

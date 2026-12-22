@@ -48,8 +48,8 @@ The plan:
 - A target past the device's limit fails with `GraphError::TargetTooLarge`.
 - A history target's two textures swap on every frame. In `Pass::resize`, `ResizeCx::view` and `ResizeCx::mip_view` refuse a
   history target. Build both cases with `ResizeCx::by_parity`, and take the current one with `ByParity::get`.
-- A rebuild keeps every history target whose description is unchanged, so anti-aliasing survives a change of render
-  scale. `Targets::history_valid` says whether it holds the last frame.
+- A rebuild keeps every target whose description is unchanged and frees the memory of the rest at once. Anti-aliasing
+  survives a change of render scale this way. `Targets::history_valid` says whether a history target holds the last frame.
 - `Graph::release_targets` shrinks an idle graph's targets to one pixel and keeps its pipelines.
 
 ## Pipelines

@@ -81,8 +81,8 @@ with nothing bound shows plain stock.
 A print fills its face with u from the spine side to the fore-edge as the reader sees it, and v from the head
 down.
 
-`Engine.update_print(slot, canvas)` repaints a slot's print in place from an `OffscreenCanvas` the size of the
-image bound to it, for artwork that changes while the reader looks. The canvas is copied on the GPU into the
+`Engine.update_print(slot, canvas, left, top)` repaints a slot's print in place, for artwork that changes while the reader
+looks. The `OffscreenCanvas` covers the part of the bound image from `left`, `top`, or all of it from 0, 0. The canvas is copied on the GPU into the
 same texture (`copyExternalImageToTexture`, sRGB, straight alpha, top row first), and the mips are regenerated
 before the next frame draws; no image is encoded, decoded or allocated. It returns `false` while the bound image
 is still loading and throws when:
@@ -91,7 +91,7 @@ is still loading and throws when:
 - it shares its texture with another slot (`ZenithError::Slot` with `SlotProblem::Shared`); bind each slot its
   own image;
 - the bound image failed to load;
-- the canvas is a different size;
+- the canvas is empty, or reaches past the bound image from `left`, `top`;
 - the browser refuses the copy, for example from a canvas that drew a cross-origin image.
 
 A repainted texture no longer stands for its URL: binding the same URL again loads it afresh, and the slot shows

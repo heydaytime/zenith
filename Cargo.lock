@@ -2767,6 +2767,7 @@ dependencies = [
  "png",
  "pollster",
  "thiserror 2.0.21",
+ "wgpu",
  "zenith-core",
  "zune-core",
  "zune-jpeg",

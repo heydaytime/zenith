@@ -7,8 +7,8 @@ use zenith_core::frame::MAX_TIMED_PASSES;
 use zenith_core::glam::UVec2;
 use zenith_core::gpu::GpuFault;
 use zenith_core::graph::{
-    ByParity, ColorLoad, Graph, GraphError, History, Pass, PassCx, PassError, PassIo, PassKind,
-    ResizeCx, TargetDesc, TargetSize,
+    ByParity, ColorLoad, Graph, GraphError, History, Pass, PassCx, PassError, PassHandle, PassIo,
+    PassKind, ResizeCx, TargetDesc, TargetId, TargetSize,
 };
 use zenith_core::pipeline::RenderPipeline;
 use zenith_core::scene::{RenderCx, Scene, UpdateCx};
@@ -212,6 +212,50 @@ impl Pass<()> for ComputeInRaster {
 }
 
 #[derive(Debug)]
+struct HoldTarget {
+    target: TargetId,
+    held: Vec<wgpu::TextureView>,
+}
+
+impl Pass<()> for HoldTarget {
+    fn name(&self) -> &'static str {
+        "hold"
+    }
+
+    fn declare(&self, io: &mut PassIo) {
+        io.color(self.target, ColorLoad::Clear(wgpu::Color::BLACK));
+    }
+
+    fn resize(&mut self, cx: &ResizeCx<'_>) -> Result<(), PassError> {
+        self.held.push(cx.targets.view(self.target).clone());
+        Ok(())
+    }
+
+    fn execute(&mut self, cx: &mut PassCx<'_>, _world: &()) -> Result<(), PassError> {
+        cx.raster()?;
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct ClearOutput;
+
+impl Pass<()> for ClearOutput {
+    fn name(&self) -> &'static str {
+        "clear"
+    }
+
+    fn declare(&self, io: &mut PassIo) {
+        io.output(ColorLoad::Clear(wgpu::Color::BLACK));
+    }
+
+    fn execute(&mut self, cx: &mut PassCx<'_>, _world: &()) -> Result<(), PassError> {
+        cx.raster()?;
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
 struct GraphScene(Graph<()>);
 
 impl Scene for GraphScene {
@@ -282,6 +326,54 @@ fn a_render_scale_change_keeps_only_history_whose_extent_is_unchanged() -> Resul
         }
         assert_eq!(seen, expected, "{size:?}");
     }
+    Ok(())
+}
+
+fn live_textures(gpu: &Gpu) -> Result<isize, wgpu::PollError> {
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(wgpu::Device::get_internal_counters(&gpu.device)
+        .hal
+        .textures
+        .read())
+}
+
+fn hold_target(gpu: &Gpu, size: TargetSize) -> (GraphScene, PassHandle<HoldTarget>) {
+    let mut graph = Graph::new(gpu, OUTPUT_FORMAT);
+    let target = graph.transient(TargetDesc::new("test.target", FORMAT, size));
+    let handle = graph.add_pass(HoldTarget {
+        target,
+        held: Vec::new(),
+    });
+    graph.add_pass(ClearOutput);
+    (GraphScene(graph), handle)
+}
+
+#[test]
+fn a_render_scale_change_keeps_a_target_whose_extent_is_unchanged() -> Result<(), Box<dyn Error>> {
+    let mut headless = Headless::new()?;
+    let (mut scene, handle) = hold_target(headless.gpu(), TargetSize::Output(1.0));
+    let target = headless.offscreen(UVec2::new(64, 64));
+    for scale in [1.0, 0.5, 1.0, 0.5] {
+        headless.frame(&mut scene, &target, 1.0 / 60.0, scale)?;
+    }
+    let held = &scene.0.pass_mut(handle)?.held;
+    assert_eq!(held.len(), 4);
+    assert!(held.iter().all(|view| *view == held[0]));
+    Ok(())
+}
+
+#[test]
+fn a_replaced_target_is_freed_while_something_still_refers_to_it() -> Result<(), Box<dyn Error>> {
+    let mut headless = Headless::new()?;
+    let (mut scene, handle) = hold_target(headless.gpu(), TargetSize::Render(1.0));
+    let target = headless.offscreen(UVec2::new(64, 64));
+    headless.frame(&mut scene, &target, 1.0 / 60.0, 1.0)?;
+    let first = live_textures(headless.gpu())?;
+    for scale in [0.5, 1.0, 0.5, 1.0] {
+        headless.frame(&mut scene, &target, 1.0 / 60.0, scale)?;
+    }
+    assert_eq!(scene.0.pass_mut(handle)?.held.len(), 5);
+    assert_eq!(live_textures(headless.gpu())?, first);
     Ok(())
 }
 

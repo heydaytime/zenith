@@ -414,7 +414,7 @@ impl Engine {
             prints.options(),
         );
         self.prints
-            .copy(source, &texture, prints.premultiplied())
+            .copy(source, &texture, [0, 0], prints.premultiplied())
             .map_err(|error| {
                 JsError::new(&format!(
                     "copying the canvas into texture slot {slot} failed: {}",
@@ -438,7 +438,13 @@ impl Engine {
         Ok(self.runtime()?.scene.settled())
     }
 
-    pub fn update_print(&self, slot: u32, source: &OffscreenCanvas) -> Result<bool, JsError> {
+    pub fn update_print(
+        &self,
+        slot: u32,
+        source: &OffscreenCanvas,
+        left: u32,
+        top: u32,
+    ) -> Result<bool, JsError> {
         let mut runtime = self.runtime()?;
         let Runtime {
             scene, assets, gpu, ..
@@ -448,15 +454,18 @@ impl Engine {
         let copied = assets
             .rewrite_texture(gpu, handle, |texture| {
                 let (width, height) = (source.width(), source.height());
-                if (width, height) != (texture.width(), texture.height()) {
+                let within = |start: u32, length: u32, side: u32| {
+                    length > 0 && start.checked_add(length).is_some_and(|end| end <= side)
+                };
+                if !within(left, width, texture.width()) || !within(top, height, texture.height()) {
                     return Err(JsError::new(&format!(
-                        "texture slot {slot} holds a {}x{} print; the canvas is {width}x{height}",
+                        "texture slot {slot} holds a {}x{} print; a {width}x{height} canvas does not fit it at {left},{top}",
                         texture.width(),
                         texture.height()
                     )));
                 }
                 self.prints
-                    .copy(source, texture, premultiplied)
+                    .copy(source, texture, [left, top], premultiplied)
                     .map_err(|error| {
                         JsError::new(&format!(
                             "copying the canvas into texture slot {slot} failed: {}",

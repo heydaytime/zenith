@@ -13,7 +13,7 @@ use zenith_core::assets::{AssetServer, TextureHandle};
 use zenith_core::camera::{Camera, CameraHistory};
 use zenith_core::glam::UVec2;
 use zenith_core::graph::Graph;
-use zenith_core::scene::{Prints, RenderCx, Scene, SceneInit, UpdateCx};
+use zenith_core::scene::{Prints, RenderCx, Scene, SceneInit, Stillness, UpdateCx};
 
 const SETTLE_FRAMES: u32 = 32;
 const REST_FRAMES: u32 = 6;
@@ -25,10 +25,10 @@ pub struct DioramaScene {
     look: Look,
     camera: Camera,
     history: CameraHistory,
-    drawn: Option<(UVec2, f32, u64)>,
+    drawn: Option<(UVec2, u64)>,
     changed: bool,
     ready: bool,
-    quiet_frames: u32,
+    stillness: Stillness,
 }
 
 impl DioramaScene {
@@ -49,7 +49,7 @@ impl DioramaScene {
             drawn: None,
             changed: true,
             ready: false,
-            quiet_frames: 0,
+            stillness: Stillness::default(),
         })
     }
 
@@ -80,11 +80,11 @@ impl Scene for DioramaScene {
     }
 
     fn settled(&self) -> bool {
-        self.quiet_frames >= SETTLE_FRAMES
+        self.stillness.quiet_for(SETTLE_FRAMES)
     }
 
     fn at_rest(&self) -> bool {
-        self.quiet_frames >= REST_FRAMES
+        self.stillness.still_for(REST_FRAMES)
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) -> Result<(), ZenithError> {
@@ -98,14 +98,10 @@ impl Scene for DioramaScene {
         if rebound {
             self.rebind(cx);
         }
-        let drawn = Some((extent, scale, cx.assets.revision()));
+        let drawn = Some((extent, cx.assets.revision()));
         let changed = std::mem::take(&mut self.changed) || rebound || self.drawn != drawn;
         self.drawn = drawn;
-        self.quiet_frames = if self.ready && !changed {
-            self.quiet_frames.saturating_add(1)
-        } else {
-            0
-        };
+        self.stillness.drew(self.ready && !changed, scale);
         if changed {
             let stage = self.look.uniform(extent);
             cx.gpu

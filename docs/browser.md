@@ -76,7 +76,8 @@ engine.print(16, page);
 
 The canvas is copied on the GPU during the call, with nothing encoded or decoded, so the page may reuse it at once.
 
-- `engine.update_print(slot, canvas)` repaints a bound slot in place. It returns `false` while the slot is still loading.
+- `engine.update_print(slot, canvas, left, top)` repaints the part of a bound slot that the canvas covers when it is placed at
+  `left`, `top`. Copy only what changed: a whole page costs Safari and Firefox several milliseconds. It returns `false` while the slot is still loading.
 - `engine.unbind_texture(slot)` empties a slot and frees its memory.
 
 Each scene's page lists its slots.

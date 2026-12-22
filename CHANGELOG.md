@@ -1,5 +1,15 @@
 # Changelog
 
+## Next
+
+- The library and paper scenes come to rest at every quality level. Below `full` they went on drawing while nothing moved.
+  `scene::Stillness` counts the still frames for a scene of your own.
+- `Engine.update_print` repaints part of a print. It now takes `left` and `top`, where the canvas goes; pass 0 and 0 for a
+  canvas that covers the whole print.
+- Changing the render scale no longer piles up GPU memory. A graph keeps every target whose size is unchanged and frees the
+  ones it replaces at once. A browser used to hold them until its next garbage collection, which could exhaust a phone.
+- A lost graphics device is reported as one. It used to surface as a failed timing readback.
+
 ## 0.1.0
 
 The first release.

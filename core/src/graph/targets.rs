@@ -9,9 +9,15 @@ use crate::texture::memory::{MemoryCategory, TrackedTexture};
 
 #[derive(Debug)]
 struct PhysicalTexture {
-    _texture: TrackedTexture,
+    texture: TrackedTexture,
     view: wgpu::TextureView,
     mip_views: Vec<wgpu::TextureView>,
+}
+
+impl Drop for PhysicalTexture {
+    fn drop(&mut self) {
+        self.texture.destroy();
+    }
 }
 
 fn create(gpu: &Gpu, desc: &PhysicalDesc) -> PhysicalTexture {
@@ -48,7 +54,7 @@ fn create(gpu: &Gpu, desc: &PhysicalDesc) -> PhysicalTexture {
         })
         .collect();
     PhysicalTexture {
-        _texture: texture,
+        texture,
         view,
         mip_views,
     }
@@ -130,6 +136,18 @@ impl Targets {
                         kept[new_index] = old[old_index].take();
                     }
                 }
+            }
+        }
+        for slot in &plan.targets {
+            let PhysicalRef::Single(index) = slot.physical else {
+                continue;
+            };
+            if kept[index].is_none() {
+                kept[index] = descs
+                    .iter()
+                    .zip(&mut old)
+                    .filter(|(desc, _)| **desc == plan.physical[index])
+                    .find_map(|(_, texture)| texture.take());
             }
         }
         kept

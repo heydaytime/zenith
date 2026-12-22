@@ -60,6 +60,37 @@ pub struct RenderCx<'a> {
     pub stats: &'a mut FrameStats,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stillness {
+    still_frames: u32,
+    quiet_frames: u32,
+    render_scale: Option<f32>,
+}
+
+impl Stillness {
+    pub fn drew(&mut self, still: bool, render_scale: f32) {
+        let rescaled = self.render_scale.replace(render_scale) != Some(render_scale);
+        self.still_frames = if still {
+            self.still_frames.saturating_add(1)
+        } else {
+            0
+        };
+        self.quiet_frames = if still && !rescaled {
+            self.quiet_frames.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    pub const fn still_for(&self, frames: u32) -> bool {
+        self.still_frames >= frames
+    }
+
+    pub const fn quiet_for(&self, frames: u32) -> bool {
+        self.quiet_frames >= frames
+    }
+}
+
 pub trait Scene {
     fn name(&self) -> &'static str;
 
@@ -129,5 +160,38 @@ pub trait Scene {
             scene: self.name(),
             query: query.to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REST: u32 = 2;
+    const SETTLE: u32 = 12;
+
+    #[test]
+    fn a_still_scene_settles_at_every_quality_level() {
+        for quality in Quality::ALL {
+            let recipe = Recipe::resolution(quality);
+            let mut stillness = Stillness::default();
+            for _ in 0..=REST + SETTLE {
+                let scale = recipe.render_scale(1.0, stillness.still_for(REST));
+                stillness.drew(true, scale);
+            }
+            assert!(stillness.quiet_for(SETTLE), "{}", quality.name());
+        }
+    }
+
+    #[test]
+    fn a_move_ends_the_rest_and_a_new_scale_only_the_quiet() {
+        let mut stillness = Stillness::default();
+        for _ in 0..=SETTLE {
+            stillness.drew(true, 0.5);
+        }
+        stillness.drew(true, 1.0);
+        assert!(stillness.still_for(REST) && !stillness.quiet_for(1));
+        stillness.drew(false, 1.0);
+        assert!(!stillness.still_for(1));
     }
 }

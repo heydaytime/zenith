@@ -338,7 +338,7 @@ impl<W: 'static> Graph<W> {
             stats.set_pass_names(&self.names);
             self.names_published = true;
         }
-        self.timer.collect(stats)?;
+        self.timer.collect(stats);
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {

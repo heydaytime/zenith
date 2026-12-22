@@ -60,3 +60,6 @@ Two answers save work:
 
 - `Scene::at_rest`: nothing is moving. The frame is drawn at full resolution, whatever the level.
 - `Scene::settled`: nothing on screen will change. A page can stop drawing until something does.
+
+`scene::Stillness` counts still frames for both. A new render scale restarts `settled` and leaves `at_rest` alone: a rest is
+what raises the scale to full, so a rest that this ended would begin again on every frame and the scene would never settle.
