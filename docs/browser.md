@@ -87,6 +87,9 @@ bun tools/build.ts --manifest ../harbor/Cargo.toml --out ../harbor/dist
 
 Show the canvas once `presentable` is true and fade it in over a still picture. The reader then never sees an empty box.
 
+A browser compiles a scene's shaders the first time someone opens the page and keeps them for later visits. That takes a second
+or two on most devices and half a minute on an old iPhone. `engine.compiled` goes from 0 to 1 meanwhile: draw a progress bar from it.
+
 ## Pictures from the page
 
 Some scenes wear pictures the page draws: the magazine's pages, the covers of the books, the sheets of the paper drawing.

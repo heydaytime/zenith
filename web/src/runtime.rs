@@ -90,6 +90,7 @@ pub(crate) struct Runtime {
     pub(crate) assets: AssetServer,
     pub(crate) scene: AnyScene,
     pub(crate) compiled: bool,
+    pub(crate) pipelines: usize,
     pub(crate) input: InputState,
     pub(crate) input_log: InputLog,
     pub(crate) clock: FrameClock,
@@ -117,6 +118,7 @@ impl Runtime {
         )?;
         self.scene = scene;
         self.compiled = false;
+        self.pipelines = self.gpu.compiling();
         self.assets.release_before(scope);
         self.stats = FrameStats::default();
         self.recipe = self.scene.set_quality(self.governor.level());
@@ -127,6 +129,14 @@ impl Runtime {
     pub(crate) fn set_quality(&mut self, mode: QualityMode) {
         let level = self.governor.set_mode(mode);
         self.recipe = self.scene.set_quality(level);
+    }
+
+    pub(crate) fn compiled_share(&self) -> f32 {
+        let left = self.gpu.compiling();
+        if self.compiled || left == 0 {
+            return 1.0;
+        }
+        1.0 - left as f32 / self.pipelines.max(left) as f32
     }
 
     pub(crate) fn pixel_ratio(&self) -> f32 {

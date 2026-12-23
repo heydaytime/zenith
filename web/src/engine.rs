@@ -308,6 +308,7 @@ impl Engine {
         }
         .first_level(size.x * size.y);
         let recipe = scene.set_quality(first);
+        let pipelines = gpu.compiling();
         let runtime = Rc::new(RefCell::new(Runtime {
             gpu,
             surface,
@@ -317,6 +318,7 @@ impl Engine {
             assets,
             scene,
             compiled: false,
+            pipelines,
             input: InputState::default(),
             input_log: InputLog::default(),
             clock: FrameClock::default(),
@@ -496,6 +498,11 @@ impl Engine {
             && images.decoding == 0
             && images.decoded == 0
             && runtime.scene.ready())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn compiled(&self) -> Result<f32, JsError> {
+        Ok(self.runtime()?.compiled_share())
     }
 
     #[wasm_bindgen(getter)]

@@ -18,6 +18,8 @@
   that slows its own clock looks busy. A scene that starts far too heavy is lowered too; its frames used to pass for pauses.
 - `shader::check_wgsl` refuses a shader that copies a whole struct with a `vec3f` in it out of a storage buffer and passes the copy on.
   Phones with an Adreno 8 graphics chip scramble every member after the first. Build the copy member by member instead.
+- `Engine.compiled` says how much of a scene's shaders have compiled. It goes from 0 to 1, for a progress bar: a first visit on
+  an old iPhone takes half a minute.
 - A lost graphics device is reported as one. It used to surface as a failed timing readback.
 
 ## 0.1.0
