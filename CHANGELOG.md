@@ -12,6 +12,12 @@
   canvas that covers the whole print.
 - Changing the render scale no longer piles up GPU memory. A graph keeps every target whose size is unchanged and frees the
   ones it replaces at once. A browser used to hold them until its next garbage collection, which could exhaust a phone.
+- Motion is even in browsers that round their clocks, such as Safari. Each frame's time follows the display's own beat instead
+  of a timestamp rounded to a whole millisecond. `FrameClock::tick_paced` takes the time between two refreshes.
+- Phones hold a better picture at a steady rate. A level is lowered when refreshes are missed or about to be, never because a GPU
+  that slows its own clock looks busy. A scene that starts far too heavy is lowered too; its frames used to pass for pauses.
+- `shader::check_wgsl` refuses a shader that copies a whole struct with a `vec3f` in it out of a storage buffer and passes the copy on.
+  Phones with an Adreno 8 graphics chip scramble every member after the first. Build the copy member by member instead.
 - A lost graphics device is reported as one. It used to surface as a failed timing readback.
 
 ## 0.1.0

@@ -37,8 +37,14 @@ impl<'a> AdapterProfile<'a> {
         if self.device_type == wgpu::DeviceType::Cpu || self.named(&SOFTWARE) {
             return Quality::Minimum;
         }
-        let level = if self.device_type == wgpu::DeviceType::DiscreteGpu || self.named(&["apple"]) {
+        let level = if self.device_type == wgpu::DeviceType::DiscreteGpu {
             Quality::Full
+        } else if self.named(&["apple"]) {
+            if self.max_buffer_size < GIB {
+                Quality::Low
+            } else {
+                Quality::Full
+            }
         } else if self.device_type == wgpu::DeviceType::IntegratedGpu {
             Quality::Medium
         } else if self.max_texture_dimension < 8192 {
@@ -88,6 +94,22 @@ mod tests {
                 Quality::Full,
             ),
             (profile("apple", Other, 16384, 4), 9_000_000, Quality::Full),
+            (
+                AdapterProfile {
+                    max_buffer_size: 2 * GIB - 4,
+                    ..profile("apple", Other, 16384, 0)
+                },
+                9_000_000,
+                Quality::Full,
+            ),
+            (
+                AdapterProfile {
+                    max_buffer_size: 2 * GIB / 3,
+                    ..profile("apple", Other, 16384, 0)
+                },
+                2_000_000,
+                Quality::Low,
+            ),
             (profile("intel", Other, 16384, 4), 5_000_000, Quality::High),
             (profile("", Other, 16384, 4), 5_000_000, Quality::High),
             (profile("", Other, 16384, 4), 9_000_000, Quality::Medium),

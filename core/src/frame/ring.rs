@@ -33,6 +33,10 @@ impl<const N: usize> Ring<N> {
         self.len
     }
 
+    pub fn values(&self) -> &[f32] {
+        &self.values[..self.len]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -45,7 +49,7 @@ impl<const N: usize> Ring<N> {
         if self.len == 0 {
             return 0.0;
         }
-        self.values[..self.len].iter().sum::<f32>() / self.len as f32
+        self.values().iter().sum::<f32>() / self.len as f32
     }
 
     pub fn percentiles(&self) -> Percentiles {

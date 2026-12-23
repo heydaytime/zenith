@@ -1,4 +1,4 @@
-use crate::frame::Ring;
+use crate::frame::{Ring, TIMER_SLOP_MS};
 
 pub const REFRESH_RATES: [f32; 14] = [
     30.0, 48.0, 50.0, 60.0, 72.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 180.0, 240.0, 360.0,
@@ -39,6 +39,25 @@ fn snap(interval_ms: f32) -> f32 {
 impl Refresh {
     pub fn interval_ms(&self) -> f32 {
         self.interval_ms
+    }
+
+    pub fn pace_ms(&self) -> f32 {
+        if self.intervals.len() < MIN_SAMPLES {
+            return self.interval_ms;
+        }
+        let (sum, count) = self
+            .intervals
+            .values()
+            .iter()
+            .filter(|interval| (**interval - self.interval_ms).abs() <= TIMER_SLOP_MS)
+            .fold((0.0, 0.0), |(sum, count), interval| {
+                (sum + interval, count + 1.0)
+            });
+        if count > 0.0 {
+            sum / count
+        } else {
+            self.interval_ms
+        }
     }
 
     pub fn rate_hz(&self) -> f32 {

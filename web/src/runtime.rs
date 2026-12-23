@@ -149,7 +149,9 @@ impl Runtime {
             self.paused_ms += (now_ms - last).max(0.0);
         }
         self.last_now_ms = Some(now_ms);
-        let time = self.clock.tick(now_ms - self.paused_ms);
+        let time = self
+            .clock
+            .tick_paced(now_ms - self.paused_ms, self.governor.pace_ms());
         self.draw(time)?;
         for _ in 1..self.load {
             self.draw(FrameTime { dt: 0.0, ..time })?;

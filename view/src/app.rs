@@ -209,7 +209,7 @@ impl<S: Scene> Stage<S> {
         let began = Instant::now();
         self.gpu.check().map_err(ZenithError::from)?;
         let now_ms = self.started.elapsed().as_secs_f64() * 1000.0;
-        let time = self.clock.tick(now_ms);
+        let time = self.clock.tick_paced(now_ms, self.governor.pace_ms());
         let size = pixels(&self.window);
         self.surface.resize(&self.gpu, size);
         self.assets.poll(&self.gpu).map_err(ZenithError::from)?;

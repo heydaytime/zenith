@@ -76,6 +76,17 @@ fn vs_ground(@location(0) position: vec3f) -> SurfaceOut {
     return out;
 }
 
+fn sphere_at(index: u32) -> Sphere {
+    return Sphere(
+        spheres[index].center,
+        spheres[index].radius,
+        spheres[index].albedo,
+        spheres[index].roughness,
+        spheres[index].emissive,
+        spheres[index].metallic,
+    );
+}
+
 fn sphere_shadow(origin: vec3f, direction: vec3f, max_distance: f32, sphere: Sphere) -> f32 {
     let oc = origin - sphere.center;
     let b = dot(oc, direction);
@@ -137,7 +148,7 @@ fn occlusion(position: vec3f, normal: vec3f, skip: u32) -> f32 {
     var occluded = 0.0;
     for (var i = 0u; i < lights.counts.x; i++) {
         if (i != skip) {
-            occluded += sphere_occlusion(position, normal, spheres[i]);
+            occluded += sphere_occlusion(position, normal, sphere_at(i));
         }
     }
     let ground = select(0.0, clamp(-normal.y, 0.0, 1.0) * 0.6, skip != 0xffffffffu);
@@ -188,7 +199,7 @@ fn shadow(position: vec3f, direction: vec3f, max_distance: f32, skip: u32) -> f3
         for (var column = first_column; column <= last_column; column += 1.0) {
             let i = u32(row * columns + column);
             if (i != skip) {
-                visible = min(visible, sphere_shadow(position, direction, max_distance, spheres[i]));
+                visible = min(visible, sphere_shadow(position, direction, max_distance, sphere_at(i)));
             }
         }
     }
@@ -314,10 +325,6 @@ fn rotate_yaw(v: vec3f, yaw: f32) -> vec3f {
     return vec3f(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
 }
 
-fn prop_world(position: vec3f, prop: Prop) -> vec3f {
-    return prop.center + rotate_yaw(position * prop.half_extent, prop.yaw);
-}
-
 @vertex
 fn vs_prop(
     @location(0) position: vec3f,
@@ -325,7 +332,7 @@ fn vs_prop(
     @builtin(instance_index) instance: u32,
 ) -> SurfaceOut {
     let prop = props[instance];
-    let world = prop_world(position, prop);
+    let world = prop.center + rotate_yaw(position * prop.half_extent, prop.yaw);
     var out: SurfaceOut;
     out.clip = frame.view_proj * vec4f(world, 1.0);
     out.world = world;

@@ -47,13 +47,73 @@ pub fn check_wgsl(label: &str, parts: &[&str]) -> Result<(), WgslError> {
     };
     let module = naga::front::wgsl::parse_str(&source)
         .map_err(|parse| error(parse.emit_to_string_with_path(&source, label)))?;
-    naga::valid::Validator::new(
+    let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::default(),
     )
     .validate(&module)
     .map_err(|invalid| error(invalid.emit_to_string_with_path(&source, label)))?;
-    Ok(())
+    let functions = module
+        .functions
+        .iter()
+        .map(|(handle, function)| (function, &info[handle]));
+    let entries = module
+        .entry_points
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (&entry.function, info.get_entry_point(index)));
+    match functions
+        .chain(entries)
+        .find_map(|(function, info)| scrambled_copy(&module, function, info))
+    {
+        Some(name) => Err(error(format!(
+            "a whole `{name}` is copied out of storage and passed on, which Adreno graphics chips scramble. \
+             Return it from a function that reads each member: `{name}(items[i].first, items[i].second)`"
+        ))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn scrambled_copy<'a>(
+    module: &'a naga::Module,
+    function: &naga::Function,
+    info: &naga::valid::FunctionInfo,
+) -> Option<&'a str> {
+    let expressions = &function.expressions;
+    expressions.iter().find_map(|(copy, expression)| {
+        let naga::Expression::Load { pointer } = expression else {
+            return None;
+        };
+        let naga::TypeInner::Pointer {
+            base,
+            space: naga::AddressSpace::Storage { .. },
+        } = *info[*pointer].ty.inner_with(&module.types)
+        else {
+            return None;
+        };
+        let naga::TypeInner::Struct { members, .. } = &module.types[base].inner else {
+            return None;
+        };
+        let mixed = members.len() > 1
+            && members.iter().any(|member| {
+                matches!(
+                    module.types[member.ty].inner,
+                    naga::TypeInner::Vector {
+                        size: naga::VectorSize::Tri,
+                        ..
+                    }
+                )
+            });
+        let member_reads = expressions
+            .iter()
+            .filter(|(_, reader)| {
+                matches!(reader, naga::Expression::AccessIndex { base, .. } if *base == copy)
+            })
+            .count();
+        (mixed && info[copy].ref_count > member_reads)
+            .then(|| module.types[base].name.as_deref().unwrap_or("struct"))
+    })
 }
 
 pub fn module(gpu: &Gpu, label: &str, parts: &[&str]) -> wgpu::ShaderModule {
@@ -241,6 +301,22 @@ mod tests {
     #[test]
     fn shared_chunks_compose_into_valid_wgsl() {
         check_wgsl("chunks", &[GLOBALS, FULLSCREEN, COLOR, MATH]).unwrap();
+    }
+
+    const ITEMS: &str = "
+struct Item { center: vec3f, kind: u32 }
+@group(0) @binding(0) var<storage, read> items: array<Item>;
+fn kind_of(item: Item) -> u32 { return item.kind; }";
+
+    #[test]
+    fn a_struct_copied_whole_from_storage_may_not_be_passed_on() {
+        let whole = "fn f(i: u32) -> u32 { let item = items[i]; return kind_of(item); }";
+        let error = check_wgsl("whole", &[ITEMS, whole]).unwrap_err();
+        assert!(error.report.contains("a whole `Item`"), "{error}");
+        let members = "fn f(i: u32) -> u32 { let item = items[i]; return item.kind; }";
+        check_wgsl("members", &[ITEMS, members]).unwrap();
+        let built = "fn f(i: u32) -> u32 { return kind_of(Item(items[i].center, items[i].kind)); }";
+        check_wgsl("built", &[ITEMS, built]).unwrap();
     }
 
     #[test]

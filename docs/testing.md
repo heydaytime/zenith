@@ -57,6 +57,9 @@ fn pool_shader_is_valid_wgsl() {
 }
 ```
 
+The check also refuses a shader that copies a whole struct with a `vec3f` in it out of a storage buffer and passes the copy to a
+function. That is valid WGSL, but Adreno 8 phones scramble every member after the first. Its message says how to write it instead.
+
 ## Nothing allocated
 
 A running scene allocates no memory from the heap. [`lab/tests/alloc.rs`](../lab/tests/alloc.rs) and its siblings count every
