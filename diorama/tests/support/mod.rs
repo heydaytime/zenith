@@ -63,7 +63,7 @@ impl Sheet {
             .chain(self.mask)
             .chain(self.bleed)
             .chain(self.lifts)
-            .chain([self.slot as f32, blend as f32])
+            .chain([self.slot as f32, blend as f32, 0.0, 0.0])
     }
 }
 

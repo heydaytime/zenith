@@ -7,11 +7,13 @@ struct Sheet {
     mask: vec4f,
     bleed: vec4f,
     lifts: vec4f,
+    light: vec4f,
 }
 
 @group(1) @binding(1) var<storage, read> sheets: array<Sheet>;
 @group(2) @binding(0) var picture: texture_2d<f32>;
 @group(2) @binding(1) var mask: texture_2d<f32>;
+@group(2) @binding(2) var surface: texture_2d<f32>;
 
 const GOLDEN_ANGLE: f32 = 2.39996322972865;
 const SHADOW_TAPS: i32 = 12;
@@ -20,12 +22,15 @@ const SHADOW_SPREAD: f32 = 0.85;
 const SHARPER: f32 = 0.7;
 const RIM_PIXELS: f32 = 1.4;
 const IN_FOCUS: f32 = 0.25;
+const SHINE: f32 = 0.55;
+const SELF_LIT: vec2f = vec2f(0.93, 0.98);
 
 struct SheetOut {
     @builtin(position) position: vec4f,
     @location(0) spot: vec2f,
     @location(1) inside: vec2f,
     @location(2) @interpolate(flat) index: u32,
+    @location(3) there: vec2f,
 }
 
 fn project(point: vec2f, depth: f32) -> vec4f {
@@ -58,7 +63,8 @@ fn placed(index: u32, vertex: u32, spread: f32, offset: vec2f, sink: f32) -> She
     let spot = mix(low, high, corner(vertex));
     let inside = to_group(sheet, spot);
     var out: SheetOut;
-    out.position = project(inside * sheet.place.zw + sheet.place.xy + offset, sheet.at.z - sink);
+    out.there = inside * sheet.place.zw + sheet.place.xy;
+    out.position = project(out.there + offset, sheet.at.z - sink);
     out.spot = spot;
     out.inside = inside;
     out.index = index;
@@ -72,8 +78,13 @@ fn vs_sheet(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: 
 
 @vertex
 fn vs_shadow(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> SheetOut {
-    let lift = sheets[index].lifts.x;
-    return placed(index, vertex, lift * SHADOW_SPREAD, stage.lamp.xy * lift, lift / stage.lens.x);
+    let sheet = sheets[index];
+    let lift = sheet.lifts.x;
+    let middle = to_group(sheet, sheet.picture.xy + 0.5 * sheet.picture.zw) * sheet.place.zw + sheet.place.xy;
+    let away = middle - stage.torch.xy;
+    let thrown = away / (length(away) + 0.5 * stage.torch.w);
+    let fall = mix(stage.lamp.xy, thrown * 1.4, min(stage.dim.x, 1.0));
+    return placed(index, vertex, lift * SHADOW_SPREAD, fall * lift, lift / stage.lens.x);
 }
 
 fn window_cover(sheet: Sheet, inside: vec2f) -> f32 {
@@ -92,6 +103,25 @@ fn mask_cover(sheet: Sheet, inside: vec2f) -> f32 {
 fn vogel(tap: i32, taps: i32, start: f32) -> vec2f {
     let angle = f32(tap) * GOLDEN_ANGLE + start;
     return sqrt((f32(tap) + 0.5) / f32(taps)) * vec2f(cos(angle), sin(angle));
+}
+
+fn torchlight(paint: vec4f, sheet: Sheet, uv: vec2f, there: vec2f, across: vec2f, down: vec2f) -> vec4f {
+    let bare = paint.rgb / max(paint.a, 0.0001);
+    let seen = textureSampleGrad(surface, linear_clamp, uv, across, down);
+    let shaped = seen.a * sheet.light.y;
+    let lean = select(vec2f(0.0), (seen.rg / max(seen.a, 0.0001) * 2.0 - 1.0) * vec2f(shaped, -shaped), shaped > 0.0);
+    let rough = select(1.0, seen.b / max(seen.a, 0.0001), shaped > 0.0);
+    let facing = normalize(vec3f(lean, sqrt(max(1.0 - dot(lean, lean), 0.0)) + 0.02));
+    let toward = vec3f(stage.torch.xy - there, stage.torch.z);
+    let light = normalize(toward);
+    let near = dot(toward.xy, toward.xy) / (stage.torch.w * stage.torch.w);
+    let falls = stage.dim.x / ((1.0 + near) * (1.0 + near));
+    let gloss = 1.0 - rough;
+    let spark = pow(max(dot(facing, normalize(light + vec3f(0.0, 0.0, 1.0))), 0.0), exp2(3.0 + 6.0 * gloss)) * gloss * gloss * SHINE * pow(shaped, 4.0);
+    let own = max(sheet.light.x, smoothstep(SELF_LIT.x, SELF_LIT.y, rough) * step(0.001, shaped));
+    let bright = srgb_decode(bare);
+    let lit = bright * (stage.dim.y + falls * max(dot(facing, light), 0.0)) + falls * spark;
+    return vec4f(srgb_encode(mix(lit, bright, own)) * paint.a, paint.a);
 }
 
 @fragment
@@ -127,7 +157,7 @@ fn fs_sheet(in: SheetOut) -> @location(0) vec4f {
             - textureSampleLevel(picture, linear_clamp, uv - step, level).a;
         paint = vec4f(mix(paint.rgb, vec3f(paint.a), max(rim, 0.0) * bevel) * (1.0 - max(-rim, 0.0) * bevel), paint.a);
     }
-    return paint * cover;
+    return torchlight(paint, sheet, uv, in.there, across, down) * vec4f(vec3f(sheet.light.z), 1.0) * cover;
 }
 
 @fragment
@@ -162,5 +192,7 @@ fn fs_wall(in: FullscreenOut) -> @location(0) vec4f {
     let point = ndc / stage.view.xy + stage.view.zw;
     let away = distance(point, stage.glow.xy) / max(stage.glow.z, 0.0001);
     let glow = select(0.0, 0.9 * (1.0 - clamp(away, 0.0, 1.0)), stage.glow.z > 0.0);
-    return vec4f(mix(stage.ink.rgb, stage.shade.rgb, glow), 1.0);
+    let near = distance(point, stage.torch.xy) / stage.torch.w;
+    let light = stage.dim.y + stage.dim.x / ((1.0 + near * near) * (1.0 + near * near));
+    return vec4f(srgb_encode(srgb_decode(mix(stage.ink.rgb, stage.shade.rgb, glow)) * light), 1.0);
 }

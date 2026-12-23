@@ -11,9 +11,10 @@ use crate::slots::MAX_PICTURES;
 const STAGE: &str = include_str!("stage.wgsl");
 const SHEETS: &str = include_str!("sheets.wgsl");
 const AIR: &str = include_str!("air.wgsl");
-pub const SHEET_PARTS: [&str; 5] = [
+pub const SHEET_PARTS: [&str; 6] = [
     shader::GLOBALS,
     shader::FULLSCREEN,
+    shader::COLOR,
     shader::MATH,
     STAGE,
     SHEETS,
@@ -38,7 +39,7 @@ pub struct DioramaWorld {
     layout: wgpu::BindGroupLayout,
     print_layout: wgpu::BindGroupLayout,
     prints: Vec<wgpu::BindGroup>,
-    views: Vec<[wgpu::TextureView; 2]>,
+    views: Vec<[wgpu::TextureView; 3]>,
     blank: wgpu::TextureView,
     pub draws: Vec<Draw>,
     _blank: TrackedTexture,
@@ -121,6 +122,7 @@ impl DioramaWorld {
             &[
                 shader::texture_entry(0, FRAGMENT),
                 shader::texture_entry(1, FRAGMENT),
+                shader::texture_entry(2, FRAGMENT),
             ],
         );
         let blank_texture = blank(gpu);
@@ -138,14 +140,18 @@ impl DioramaWorld {
             _blank: blank_texture,
         };
         for _ in 0..MAX_PICTURES {
-            let views = [world.blank.clone(), world.blank.clone()];
+            let views = [(); 3].map(|()| world.blank.clone());
             world.prints.push(world.print(gpu, &views));
             world.views.push(views);
         }
         world
     }
 
-    fn print(&self, gpu: &Gpu, [picture, mask]: &[wgpu::TextureView; 2]) -> wgpu::BindGroup {
+    fn print(
+        &self,
+        gpu: &Gpu,
+        [picture, mask, surface]: &[wgpu::TextureView; 3],
+    ) -> wgpu::BindGroup {
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("diorama.print"),
             layout: &self.print_layout,
@@ -158,6 +164,10 @@ impl DioramaWorld {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(mask),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(surface),
+                },
             ],
         })
     }
@@ -165,7 +175,7 @@ impl DioramaWorld {
     pub fn set_prints<'a>(
         &mut self,
         gpu: &Gpu,
-        views: impl Fn(u32) -> [Option<&'a wgpu::TextureView>; 2],
+        views: impl Fn(u32) -> [Option<&'a wgpu::TextureView>; 3],
     ) {
         for picture in 0..MAX_PICTURES {
             let bound = views(picture).map(|view| view.unwrap_or(&self.blank).clone());

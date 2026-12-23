@@ -3,7 +3,7 @@ mod render;
 mod slots;
 
 pub use look::{Blend, MAX_SHEETS, SHEET_VALUES};
-pub use slots::{FIRST_MASK, MAX_PICTURES};
+pub use slots::{FIRST_MASK, FIRST_SURFACE, MAX_PICTURES};
 
 use look::Look;
 use render::DioramaWorld;
@@ -61,7 +61,11 @@ impl DioramaScene {
                 .map(|handle| assets.texture(handle))
         };
         self.world.set_prints(cx.gpu, |picture| {
-            [view(picture), view(FIRST_MASK + picture)]
+            [
+                view(picture),
+                view(FIRST_MASK + picture),
+                view(FIRST_SURFACE + picture),
+            ]
         });
     }
 }
@@ -125,6 +129,7 @@ impl Scene for DioramaScene {
         self.changed |= match command {
             "stage" => self.look.stage(arguments)?,
             "look" => self.look.look(arguments)?,
+            "lamp" => self.look.lamp(arguments)?,
             "sheets" => self.look.sheets(arguments)?,
             _ => {
                 return Err(ZenithError::UnknownCommand {

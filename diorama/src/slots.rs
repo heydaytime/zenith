@@ -1,10 +1,12 @@
 use zenith_core::assets::{AssetServer, LoadState, TextureHandle, TextureOptions};
 use zenith_core::{SlotProblem, ZenithError};
 
-pub const MAX_PICTURES: u32 = 64;
+pub const MAX_PICTURES: u32 = 256;
 pub const FIRST_MASK: u32 = MAX_PICTURES;
-pub const SLOT_COUNT: usize = 2 * MAX_PICTURES as usize;
-const SLOT_RANGES: &str = "a slot of 0-63 for the pictures or 64-127 for their masks";
+pub const FIRST_SURFACE: u32 = 2 * MAX_PICTURES;
+pub const SLOT_COUNT: usize = 3 * MAX_PICTURES as usize;
+const SLOT_RANGES: &str =
+    "a slot of 0-255 for the pictures, 256-511 for their masks or 512-767 for their surfaces";
 
 #[derive(Debug)]
 pub struct Slots {

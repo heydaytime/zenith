@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use support::{PLATE, Sheet};
 use zenith_core::scene::Scene;
+use zenith_diorama::Blend;
 use zenith_headless::{Headless, RenderSpec, RgbaImage, Tolerance, assert_golden};
 
 fn rendered(sheets: &[Sheet], look: &[f32; 5]) -> Result<RgbaImage, Box<dyn Error>> {
@@ -85,6 +86,31 @@ fn a_turned_camera_never_shows_past_a_sheet_that_fills_the_frame() -> Result<(),
                 image.pixel(x, y)
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_overlay_lifts_a_dark_sheet_by_its_light_channels_and_sinks_it_by_its_dark_ones()
+-> Result<(), Box<dyn Error>> {
+    let plate = Sheet {
+        lifts: [0.0; 4],
+        ..Sheet::default()
+    };
+    let tint = Sheet {
+        slot: 3,
+        blend: Blend::Overlay,
+        ..plate
+    };
+    let under = rendered(&[plate], &support::REST)?.pixel(480, 270);
+    let over = rendered(&[plate, tint], &support::REST)?.pixel(480, 270);
+    let [red, green, blue] = [0.95, 0.4, 0.35].map(|value| 1.0 + 0.7 * (2.0 * value - 1.0));
+    for (channel, wanted) in [red, green, blue].into_iter().enumerate() {
+        let share = f32::from(over[channel]) / f32::from(under[channel]);
+        assert!(
+            (share - wanted).abs() < 0.08,
+            "channel {channel} went from {under:?} to {over:?}, not {wanted} times"
+        );
     }
     Ok(())
 }

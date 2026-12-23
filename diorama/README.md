@@ -19,7 +19,21 @@ timing, easing or keys. In the [demo](https://heydaytime.github.io/zenith/#paper
 - Behind the sheets is a wall of `ink` with a glow of `shade`. Over them come the lamp's pool of light, a vignette, dust
   motes and a dither.
 - Blending happens in sRGB values, as a browser blends an SVG, so `over`, `multiply` and `screen` match the drawing.
+  `overlay` matches it wherever what lies under is darker than middle grey, or the sheet is white.
   The light is applied to linear values.
+
+## The lamp
+
+`lamp` holds a light over the drawing. It falls off with distance from its x and y, throws each sheet's shadow away from itself
+and, on a sheet with a surface, follows the relief and shines on what is polished. Until the first `lamp` a scene keeps all
+of its own light and nothing changes.
+
+A surface is a second print in the same place as the picture, premultiplied by its alpha:
+
+| Channel | Meaning |
+| --- | --- |
+| Red, green | The slope to the right and up; 0.5 is flat |
+| Blue | Roughness; 0.93 and over means the spot lights itself |
 
 ## Commands
 
@@ -27,6 +41,7 @@ timing, easing or keys. In the [demo](https://heydaytime.github.io/zenith/#paper
 | --- | --- |
 | `stage` | the crop x, y, width, height, then `ink`, `shade` and mote colours in sRGB 0 to 1, then the glow's x, y and radius (0 for none) |
 | `look` | yaw and pitch (−0.35 to 0.35), dolly in scene pixels, rack in scene pixels of blur, the clock in seconds that moves the motes |
+| `lamp` | x, y, height and reach in scene pixels, its strength, then the share (0 to 1) the scene keeps of its own light |
 | `sheets` | at most 512 rows of `SHEET_VALUES` numbers |
 
 A row of `sheets` holds, in order:
@@ -41,15 +56,17 @@ A row of `sheets` holds, in order:
 | 4 | The rectangle its mask covers, in the layer's units; a width of 0 is no mask |
 | 4 | How far the print's edge pixels run on past it: left, top, right, bottom |
 | 4 | Lift, shadow strength, rim strength, blur |
-| 2 | The print's slot, then the blend: 0 over, 1 multiply, 2 screen |
+| 2 | The print's slot, then the blend: 0 over, 1 multiply, 2 screen, 3 overlay |
+| 2 | How far the sheet lights itself, then how much of its surface shows, both 0 to 1 |
 
 A wrong count, a number that is not finite, or a slot or blend out of range fails the whole command with
 `ZenithError::BadCommand` and leaves the last sheets in place.
 
 ## Prints
 
-Slots 0 to 63 hold the layers' prints, and slot 64 + n masks the print in slot n by its alpha. `Scene::prints` is
-`Prints::Layers`: prints hold premultiplied sRGB values and are sampled as they are.
+Slots 0 to 255 hold the layers' prints, and slot 256 + n masks the print in slot n by its alpha.
+Slot 512 + n holds its surface. `Scene::prints` is `Prints::Layers`: prints hold premultiplied sRGB values and are sampled
+as they are.
 
 ## Cost
 

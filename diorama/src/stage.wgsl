@@ -7,6 +7,8 @@ struct Stage {
     shade: vec4f,
     mote: vec4f,
     glow: vec4f,
+    torch: vec4f,
+    dim: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> stage: Stage;

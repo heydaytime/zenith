@@ -2,6 +2,9 @@
 
 ## Next
 
+- The paper scene has a lamp you can move. `lamp` lights its sheets from a point, and a surface map gives a sheet relief and shine.
+  The scene now holds 256 layers. A row of `sheets` has two more numbers: how far it lights itself and how much of its surface shows.
+  A sheet can also blend as an overlay.
 - A sharper picture below full resolution, in motion and at rest. Anti-aliasing now gathers detail finer than the pixels it is
   given and keeps thin lines, and its pass costs less GPU time. Call `texture_footprint()` in a shader of your own to give its
   textures the same detail. `TaaSettings::moving_history_frames` is 4 by default, down from 6.
