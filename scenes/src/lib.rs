@@ -1,9 +1,15 @@
+use std::sync::{PoisonError, RwLock};
+
 use zenith_core::ZenithError;
 use zenith_core::assets::{AssetServer, TextureHandle};
 use zenith_core::quality::{Quality, Recipe};
 use zenith_core::scene::{Prints, RenderCx, Scene, SceneInit, UpdateCx};
 
-pub const NAMES: &[&str] = &[
+pub type CreateScene = fn(&mut SceneInit<'_>) -> Result<Box<dyn Scene>, ZenithError>;
+
+static ADDED: RwLock<Vec<(&'static str, CreateScene)>> = RwLock::new(Vec::new());
+
+const BUILT_IN: &[&str] = &[
     #[cfg(feature = "lab")]
     "lab",
     #[cfg(feature = "planet")]
@@ -26,8 +32,45 @@ pub const NAMES: &[&str] = &[
     "pottery",
 ];
 
+pub fn add(name: &'static str, create: CreateScene) {
+    ADDED
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((name, create));
+}
+
+pub fn names() -> Vec<&'static str> {
+    let added = ADDED.read().unwrap_or_else(PoisonError::into_inner);
+    BUILT_IN
+        .iter()
+        .copied()
+        .chain(added.iter().map(|(name, _)| *name))
+        .collect()
+}
+
+fn added(name: &str) -> Option<CreateScene> {
+    ADDED
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, create)| *create)
+}
+
+pub struct AddedScene(Box<dyn Scene>);
+
+impl std::fmt::Debug for AddedScene {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("AddedScene")
+            .field(&self.0.name())
+            .finish()
+    }
+}
+
 #[derive(Debug)]
 pub enum AnyScene {
+    Added(AddedScene),
     #[cfg(feature = "lab")]
     Lab(Box<zenith_lab::LabScene>),
     #[cfg(feature = "planet")]
@@ -52,6 +95,9 @@ pub enum AnyScene {
 
 impl AnyScene {
     pub fn create(name: &str, init: &mut SceneInit<'_>) -> Result<Self, ZenithError> {
+        if let Some(create) = added(name) {
+            return create(init).map(|scene| Self::Added(AddedScene(scene)));
+        }
         match name {
             #[cfg(feature = "lab")]
             "lab" => Ok(Self::Lab(Box::new(zenith_lab::LabScene::new(init)?))),
@@ -85,18 +131,16 @@ impl AnyScene {
             "pottery" => Ok(Self::Pottery(Box::new(zenith_pottery::PotteryScene::new(
                 init,
             )?))),
-            _ => {
-                let _ = &init;
-                Err(ZenithError::UnknownScene {
-                    name: name.to_owned(),
-                    enabled: NAMES.join(", "),
-                })
-            }
+            _ => Err(ZenithError::UnknownScene {
+                name: name.to_owned(),
+                enabled: names().join(", "),
+            }),
         }
     }
 
     fn inner(&mut self) -> &mut dyn Scene {
         match self {
+            Self::Added(scene) => scene.0.as_mut(),
             #[cfg(feature = "lab")]
             Self::Lab(scene) => scene.as_mut(),
             #[cfg(feature = "planet")]
@@ -122,6 +166,7 @@ impl AnyScene {
 
     fn inner_ref(&self) -> &dyn Scene {
         match self {
+            Self::Added(scene) => scene.0.as_ref(),
             #[cfg(feature = "lab")]
             Self::Lab(scene) => scene.as_ref(),
             #[cfg(feature = "planet")]

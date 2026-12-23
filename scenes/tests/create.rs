@@ -4,7 +4,7 @@ use std::error::Error;
 
 use zenith_core::ZenithError;
 use zenith_headless::Headless;
-use zenith_scenes::{AnyScene, NAMES};
+use zenith_scenes::{AnyScene, names};
 
 #[test]
 fn an_unknown_scene_names_the_enabled_ones() -> Result<(), Box<dyn Error>> {
@@ -12,7 +12,7 @@ fn an_unknown_scene_names_the_enabled_ones() -> Result<(), Box<dyn Error>> {
     match AnyScene::create("moon", &mut headless.init()) {
         Err(ZenithError::UnknownScene { name, enabled }) => {
             assert_eq!(name, "moon");
-            assert_eq!(enabled, NAMES.join(", "));
+            assert_eq!(enabled, names().join(", "));
             Ok(())
         }
         other => Err(format!("expected UnknownScene, got {other:?}").into()),

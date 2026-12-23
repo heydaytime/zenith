@@ -109,7 +109,7 @@ Why this order:
 - Horizon-based visibility at half resolution: slices × steps per side, with a world-space
   radius and falloff.
 - Normals come from depth (the shorter of each pair of neighbor differences), or from a given
-  world-space normal target.
+  view-space normal target, tilted toward the eye where a bump would face away from it.
 - A 4x4 Bayer rotation, cancelled exactly by a 5x5 tent denoise that rejects taps across
   depth edges. The tent is separable, so the denoise runs as two 5-tap passes (`ao.denoise_x`, `ao.denoise_y`);
   each rejects taps by their depth against the centre of its own line.

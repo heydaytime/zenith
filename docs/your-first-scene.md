@@ -279,7 +279,7 @@ Then open it and look at it. [Testing and measuring](testing.md) covers the rest
 An example like `hello.rs` needs nothing else. To reach your scene from the window, the browser and the command line:
 
 1. Make a crate beside the others, with `[lints] workspace = true`, and add it to `members` in `Cargo.toml`.
-2. Add it to [`scenes/src/lib.rs`](../scenes/src/lib.rs): a Cargo feature, a name in `NAMES`, a variant of `AnyScene` and a
+2. Add it to [`scenes/src/lib.rs`](../scenes/src/lib.rs): a Cargo feature, a name in `BUILT_IN`, a variant of `AnyScene` and a
    line in `create`.
 3. Add the same feature to `shot/Cargo.toml`, `web/Cargo.toml` and `tools/bench/Cargo.toml`.
 
@@ -287,6 +287,19 @@ An example like `hello.rs` needs nothing else. To reach your scene from the wind
 cargo run --release -p zenith-shot -- --scene pool --frames 300 --out pool.png
 bun tools/build.ts --features pool --out dist-pool
 ```
+
+## Keep it in a crate of your own
+
+A scene can also stay outside the engine. Depend on `zenith-scenes` without its default features and give your scene a name:
+
+```rust
+pub fn open() {
+    zenith_scenes::add("harbor", |init| Ok(Box::new(Harbor::new(init)?)));
+}
+```
+
+Everything that makes a scene by its name can then make yours. For the command line, call `open()` and return
+`zenith_shot::main()` from your own `main`. For the browser, see [your own crate in a page](browser.md#your-own-crate-in-a-page).
 
 ## Where to go from here
 

@@ -28,6 +28,28 @@ bun tools/build.ts --features pool --out dist-pool
 Serve it over `https` or from `localhost`; browsers offer WebGPU nowhere else. Where `navigator.gpu` is missing, show a
 picture. The demo's [`stage.ts`](../site/stage.ts) is a complete host with fading, resizing and a still picture to fall back on.
 
+## Your own crate in a page
+
+A scene in [a crate of your own](your-first-scene.md#keep-it-in-a-crate-of-your-own) needs three things to become the same `pkg/` folder:
+
+- `crate-type = ["cdylib", "rlib"]` under `[lib]`, and the engine's `[profile.web]`, in your `Cargo.toml`.
+- `zenith-web`, without its default features, and `wasm-bindgen`, at the engine's version, as dependencies.
+- A start function that names the scene:
+
+```rust
+use wasm_bindgen::prelude::wasm_bindgen;
+use zenith_web as _;
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    crate::open();
+}
+```
+
+```sh
+bun tools/build.ts --manifest ../harbor/Cargo.toml --out ../harbor/dist
+```
+
 ## Options
 
 `Engine.create(canvas, options)` is the only constructor. An unknown option, or a value of the wrong type, fails it.

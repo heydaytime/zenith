@@ -2,6 +2,10 @@
 
 ## Next
 
+- Your own crate can bring its scene to the browser and command line. `zenith_scenes::add` names it, `tools/build.ts --manifest`
+  builds it for a page and `zenith_shot::main` photographs it.
+- `tools/build.ts` always holds the scenes you ask for. After a build with other `--features` it could hand back that one.
+- Contact shadows are right at every viewing angle when a scene gives its own normals. `Gtao` takes them in view space.
 - The library and paper scenes come to rest at every quality level. Below `full` they went on drawing while nothing moved.
   `scene::Stillness` counts the still frames for a scene of your own.
 - `Engine.update_print` repaints part of a print. It now takes `left` and `top`, where the canvas goes; pass 0 and 0 for a

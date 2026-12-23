@@ -16,7 +16,7 @@ use zenith_core::quality::{AdapterProfile, Governor, Quality, QualityMode};
 use zenith_core::scene::{Scene, SceneInit};
 use zenith_core::surface::RenderSurface;
 use zenith_core::{Gpu, wgpu};
-use zenith_scenes::{AnyScene, NAMES};
+use zenith_scenes::{AnyScene, names};
 
 use crate::assets::{Handoff, WebAssets, describe};
 use crate::listeners::Listeners;
@@ -514,7 +514,7 @@ impl Engine {
 
     #[wasm_bindgen(getter)]
     pub fn scenes(&self) -> Vec<String> {
-        NAMES.iter().map(|name| (*name).to_owned()).collect()
+        names().into_iter().map(str::to_owned).collect()
     }
 
     pub fn set_error_callback(&self, callback: js_sys::Function) {

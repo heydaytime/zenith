@@ -39,10 +39,13 @@ const WASM_OPT_LEVELS = new Set(["O0", "O1", "O2", "O3", "O4", "Os", "Oz"]);
 const SHIPPING_OPT_LEVEL = "3";
 const SHIPPING_WASM_OPT = "O3";
 
+const OWN_CRATE: Target = { out: "dist-own", entries: [], pages: [], standsAlone: false };
+
 type Target = { out: string; entries: string[]; pages: string[]; standsAlone: boolean };
 
 type Options = {
   target: Target;
+  manifest: string | null;
   features: string[] | null;
   targetDir: string;
   outDir: string;
@@ -54,13 +57,14 @@ type Options = {
 class UsageError extends Error {}
 
 const USAGE =
-  "usage: bun tools/build.ts [--site] [--features a,b] [--target-dir DIR] [--out DIR] [--opt-level 3|s|z|0-2] [--wasm-opt O3|Os|Oz|O0-O4] [--update-ratchet]";
+  "usage: bun tools/build.ts [--site | --manifest YOUR/Cargo.toml] [--features a,b] [--target-dir DIR] [--out DIR] [--opt-level 3|s|z|0-2] [--wasm-opt O3|Os|Oz|O0-O4] [--update-ratchet]";
 
 function parseOptions(argv: string[]): Options {
   const site = argv.includes("--site");
-  const target = site ? SITE : DEMO;
+  const target = site ? SITE : argv.includes("--manifest") ? OWN_CRATE : DEMO;
   const options: Options = {
     target,
+    manifest: null,
     features: site ? SITE_FEATURES : null,
     targetDir: join(zenith, "target"),
     outDir: join(zenith, target.out),
@@ -82,6 +86,9 @@ function parseOptions(argv: string[]): Options {
     switch (flag) {
       case "--features":
         options.features = value.split(",").filter((feature) => feature.length > 0);
+        break;
+      case "--manifest":
+        options.manifest = resolve(value);
         break;
       case "--target-dir":
         options.targetDir = resolve(value);
@@ -153,67 +160,42 @@ async function copyEarth(outDir: string): Promise<void> {
   }
 }
 
-async function build(options: Options): Promise<number> {
-  const cargo = [
-    "cargo",
-    "build",
-    "-p",
-    "zenith-web",
-    "--target",
-    "wasm32-unknown-unknown",
-    "--profile",
-    "web",
-    "--target-dir",
-    options.targetDir,
-  ];
-  if (options.features !== null) {
-    cargo.push("--no-default-features", "--features", options.features.join(","));
+const manifestShape = (value: unknown): value is { package: { name: string } } =>
+  typeof value === "object" &&
+  value !== null &&
+  "package" in value &&
+  typeof value.package === "object" &&
+  value.package !== null &&
+  "name" in value.package &&
+  typeof value.package.name === "string";
+
+async function libraryName(manifest: string): Promise<string> {
+  const parsed: unknown = Bun.TOML.parse(await Bun.file(manifest).text());
+  if (!manifestShape(parsed)) {
+    throw new UsageError(`${manifest} names no package`);
   }
-  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
-  await run(cargo, zenith, {
-    CARGO_PROFILE_WEB_OPT_LEVEL: options.optLevel,
-    RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${cargoHome}=/cargo`].filter(Boolean).join(" "),
-  });
+  return parsed.package.name.replaceAll("-", "_");
+}
 
-  const pkg = join(options.outDir, "pkg");
-  await rm(options.outDir, { recursive: true, force: true });
-  await mkdir(pkg, { recursive: true });
-  const compiled = join(options.targetDir, "wasm32-unknown-unknown", "web", "zenith_web.wasm");
-  await run(
-    [
-      join(zenith, ".tools/bin/wasm-bindgen"),
-      "--target",
-      "web",
-      "--out-dir",
-      pkg,
-      "--out-name",
-      "zenith",
-      compiled,
-    ],
-    zenith,
-  );
-  const wasm = join(pkg, "zenith_bg.wasm");
-  const named = join(options.targetDir, "zenith_web.named.wasm");
-  const wasmOpt = join(zenith, ".tools/bin/wasm-opt");
-  await run([wasmOpt, ...WASM_FEATURES, `-${options.wasmOpt}`, "--debuginfo", wasm, "-o", named], zenith);
-  await run([wasmOpt, ...WASM_FEATURES, "--strip-debug", "--strip-producers", named, "-o", wasm], zenith);
-
-  const typecheckConfig = join(options.outDir, "tsconfig.pages.json");
+async function checkPages(outDir: string, pkg: string): Promise<void> {
+  const config = join(outDir, "tsconfig.pages.json");
   await Bun.write(
-    typecheckConfig,
+    config,
     JSON.stringify({
       extends: join(zenith, "demo/tsconfig.json"),
       include: [join(zenith, "demo/*.ts"), join(zenith, "site/**/*.ts")],
       compilerOptions: { paths: { "zenith-web": [join(pkg, "zenith.d.ts")] } },
     }),
   );
-  await run([join(zenith, "node_modules/.bin/tsc"), "-p", typecheckConfig], zenith);
-  await rm(typecheckConfig);
+  await run([join(zenith, "node_modules/.bin/tsc"), "-p", config], zenith);
+  await rm(config);
+}
 
+async function writePages({ target, outDir }: Options): Promise<void> {
   const bundle = await Bun.build({
-    entrypoints: options.target.entries.map((entry) => join(zenith, entry)),
+    entrypoints: target.entries.map((entry) => join(zenith, entry)),
     naming: "[name].[ext]",
-    outdir: options.outDir,
+    outdir: outDir,
     target: "browser",
     format: "esm",
     minify: true,
@@ -232,15 +214,79 @@ async function build(options: Options): Promise<number> {
   if (!bundle.success) {
     throw new AggregateError(bundle.logs, "bundling the pages failed");
   }
-  for (const page of options.target.pages) {
-    await Bun.write(join(options.outDir, basename(page)), Bun.file(join(zenith, page)));
+  for (const page of target.pages) {
+    await Bun.write(join(outDir, basename(page)), Bun.file(join(zenith, page)));
   }
   for (const picture of new Bun.Glob("*.webp").scanSync(join(zenith, "docs/media"))) {
-    await Bun.write(join(options.outDir, "media", picture), Bun.file(join(zenith, "docs/media", picture)));
+    await Bun.write(join(outDir, "media", picture), Bun.file(join(zenith, "docs/media", picture)));
   }
+  if (target.standsAlone) {
+    await copyEarth(outDir);
+  }
+}
 
-  if (options.target.standsAlone) {
-    await copyEarth(options.outDir);
+async function forgetLibraries(deps: string, library: string): Promise<void> {
+  const everyFeatureSetWrites = new Set(["zenith_web", library]);
+  for (const name of everyFeatureSetWrites) {
+    for (const file of [`${name}.wasm`, `lib${name}.rlib`]) {
+      await rm(join(deps, file), { force: true });
+    }
+  }
+}
+
+async function build(options: Options): Promise<number> {
+  const manifest = options.manifest ?? join(zenith, "web/Cargo.toml");
+  const library = await libraryName(manifest);
+  const cargo = [
+    "cargo",
+    "build",
+    "--lib",
+    "--manifest-path",
+    manifest,
+    "--target",
+    "wasm32-unknown-unknown",
+    "--profile",
+    "web",
+    "--target-dir",
+    options.targetDir,
+  ];
+  if (options.features !== null) {
+    cargo.push("--no-default-features", "--features", options.features.join(","));
+  }
+  const built = join(options.targetDir, "wasm32-unknown-unknown", "web");
+  const compiled = join(built, `${library}.wasm`);
+  await forgetLibraries(join(built, "deps"), library);
+  const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
+  await run(cargo, zenith, {
+    CARGO_PROFILE_WEB_OPT_LEVEL: options.optLevel,
+    RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${cargoHome}=/cargo`].filter(Boolean).join(" "),
+  });
+
+  const pkg = join(options.outDir, "pkg");
+  await rm(options.outDir, { recursive: true, force: true });
+  await mkdir(pkg, { recursive: true });
+  await run(
+    [
+      join(zenith, ".tools/bin/wasm-bindgen"),
+      "--target",
+      "web",
+      "--out-dir",
+      pkg,
+      "--out-name",
+      "zenith",
+      compiled,
+    ],
+    zenith,
+  );
+  const wasm = join(pkg, "zenith_bg.wasm");
+  const named = join(options.targetDir, `${library}.named.wasm`);
+  const wasmOpt = join(zenith, ".tools/bin/wasm-opt");
+  await run([wasmOpt, ...WASM_FEATURES, `-${options.wasmOpt}`, "--debuginfo", wasm, "-o", named], zenith);
+  await run([wasmOpt, ...WASM_FEATURES, "--strip-debug", "--strip-producers", named, "-o", wasm], zenith);
+
+  if (options.manifest === null) {
+    await checkPages(options.outDir, pkg);
+    await writePages(options);
   }
 
   const wasmSizes = await sizes(wasm);
@@ -270,6 +316,9 @@ async function build(options: Options): Promise<number> {
 async function gate(options: Options, shipped: number): Promise<void> {
   if (shipped > BROTLI_BUDGET_BYTES) {
     throw new Error(`wasm + glue exceed the brotli budget by ${kib(shipped - BROTLI_BUDGET_BYTES)}`);
+  }
+  if (options.manifest !== null) {
+    return;
   }
   const key = ratchetKey(options.features);
   const flags = options.features === null ? "" : ` --features ${options.features.join(",")}`;

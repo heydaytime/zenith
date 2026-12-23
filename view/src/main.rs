@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use zenith_scenes::{AnyScene, NAMES};
+use zenith_scenes::{AnyScene, names};
 use zenith_view::{View, ViewError, run};
 
 const HOSTED: [&str; 3] = ["magazine", "library", "diorama"];
@@ -16,10 +16,10 @@ enum MainError {
 }
 
 fn scenes() -> Vec<String> {
-    let mut names: Vec<String> = NAMES
-        .iter()
+    let mut names: Vec<String> = names()
+        .into_iter()
         .filter(|name| !HOSTED.contains(name))
-        .map(|name| (*name).to_owned())
+        .map(str::to_owned)
         .collect();
     names.sort_by_key(|name| {
         FIRST

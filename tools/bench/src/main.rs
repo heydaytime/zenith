@@ -8,7 +8,7 @@ use zenith_core::glam::UVec2;
 use zenith_core::quality::Quality;
 use zenith_core::scene::Scene;
 use zenith_headless::Headless;
-use zenith_scenes::{AnyScene, NAMES};
+use zenith_scenes::{AnyScene, names};
 
 const USAGE: &str = "usage: zenith-bench [--scene NAME] [--size WxH[,WxH...]] [--seconds S] [--warmup N] [--quality LEVEL[,LEVEL...]] [--pixel-ratio R] [--pace flat|HZ[,...]] [--cmd NAME[=A,B,...]]... [--texture SLOT=PATH]... [--out FILE.json]";
 const STEP_SECONDS: f32 = 1.0 / 60.0;
@@ -347,7 +347,7 @@ fn run() -> Result<(), BenchError> {
         stdout,
         "scene {} scenes [{}] seconds {} warmup {}",
         options.scene,
-        NAMES.join(","),
+        names().join(","),
         options.seconds,
         options.warmup
     )?;
