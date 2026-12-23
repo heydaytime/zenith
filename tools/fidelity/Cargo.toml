@@ -1,0 +1,16 @@
+[package]
+name = "zenith-fidelity"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+zenith-core = { path = "../../core" }
+zenith-headless = { path = "../../headless" }
+zenith-scenes = { path = "../../scenes", default-features = false, features = ["lab", "planet", "forge", "magazine", "pottery"] }
+
+[lints]
+workspace = true

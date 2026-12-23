@@ -244,7 +244,8 @@ fn fs_sheet(in: SurfaceOut) -> LitOut {
     let sheet = sheets[in.ids.x];
     let face = in.ids.y;
     let kind = u32(sheet.info.z + 0.5);
-    let jitter = vec2f(frame.jitter.x * frame.viewport.x, -frame.jitter.y * frame.viewport.y) * 0.5;
+    let native = step(1.0, texture_footprint());
+    let jitter = vec2f(frame.jitter.x * frame.viewport.x, -frame.jitter.y * frame.viewport.y) * 0.5 * native;
     let duv_dx = dpdx(in.uv);
     let duv_dy = dpdy(in.uv);
     let edge_width = fwidth(in.edge.y);
@@ -256,9 +257,10 @@ fn fs_sheet(in: SurfaceOut) -> LitOut {
     footprint.coat = length(fwidth(in.uv * PAGE_SIZE * 260.0));
     let fibre_point = in.uv * PAGE_SIZE * vec2f(1400.0, 1100.0);
     let fibre_fade = 1.0 - smoothstep(0.5, 1.5, length(fwidth(fibre_point)));
+    let print_footprint = PRINT_FOOTPRINT * texture_footprint();
     let print_uv = in.uv + duv_dx * jitter.x + duv_dy * jitter.y;
-    let print_dx = duv_dx * PRINT_FOOTPRINT;
-    let print_dy = duv_dy * PRINT_FOOTPRINT;
+    let print_dx = duv_dx * print_footprint;
+    let print_dy = duv_dy * print_footprint;
     let ghost_uv = vec2f(1.0 - print_uv.x, print_uv.y);
     let ghost_scale = 14.0;
     let ghost_dx = duv_dx * ghost_scale + vec2f(0.004, 0.0);

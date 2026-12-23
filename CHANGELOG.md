@@ -2,6 +2,10 @@
 
 ## Next
 
+- A sharper picture below full resolution, in motion and at rest. Anti-aliasing now gathers detail finer than the pixels it is
+  given and keeps thin lines, and its pass costs less GPU time. Call `texture_footprint()` in a shader of your own to give its
+  textures the same detail. `TaaSettings::moving_history_frames` is 4 by default, down from 6.
+- `zenith-fidelity` measures how close anti-aliasing and upscaling come to a supersampled picture.
 - Your own crate can bring its scene to the browser and command line. `zenith_scenes::add` names it, `tools/build.ts --manifest`
   builds it for a page and `zenith_shot::main` photographs it.
 - `tools/build.ts` always holds the scenes you ask for. After a build with other `--features` it could hand back that one.

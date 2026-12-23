@@ -65,6 +65,8 @@ at a time, because Chrome compiles its own drawing shaders on the same ones.
 ## Shaders
 
 `shader::module` joins named pieces of WGSL with a scene's own: `GLOBALS`, `FULLSCREEN`, `COLOR` and `MATH`.
+`texture_footprint()` in `GLOBALS` says how much to shrink a texture's gradients so that anti-aliasing can restore full detail
+below render scale 1.
 `shader::fullscreen_pipeline` and `shader::mesh_pipeline` build the usual pipelines. `shader::check_wgsl` validates a
 composition in a test, with no graphics card.
 

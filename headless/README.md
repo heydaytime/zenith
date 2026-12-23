@@ -1,7 +1,7 @@
 # zenith-headless
 
-Renders any scene without a window, reads the picture back and compares it with another. The tests, `zenith-shot` and
-`zenith-bench` are built on it.
+Renders any scene without a window, reads the picture back and compares it with another. The tests, `zenith-shot`,
+`zenith-bench` and `zenith-fidelity` are built on it.
 
 ## Use
 

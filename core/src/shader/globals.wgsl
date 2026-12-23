@@ -17,3 +17,7 @@ struct CameraUniform {
 @group(0) @binding(1) var linear_clamp: sampler;
 @group(0) @binding(2) var linear_repeat: sampler;
 @group(0) @binding(3) var nearest_clamp: sampler;
+
+fn texture_footprint() -> f32 {
+    return select(1.0, frame.time.w, any(frame.jitter.xy != vec2f(0.0)));
+}

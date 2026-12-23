@@ -78,7 +78,7 @@ impl Default for TaaSettings {
     fn default() -> Self {
         Self {
             history_frames: 10.0,
-            moving_history_frames: 6.0,
+            moving_history_frames: 4.0,
             variance_gamma: 1.0,
         }
     }

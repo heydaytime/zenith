@@ -134,8 +134,9 @@ ruled one keeps only its first and last rows.
   - The page edges show stacked sheets.
   - The table is dark lacquer in a pool of light, blurred in the reflection by distance. `table` names the
     colour the table shows at the centre of the pool, after tonemapping.
-  - A print is sampled without the frame's jitter, at 0.7 of the pixel's footprint (`PRINT_FOOTPRINT`), so its mip
-    level keeps small text crisp.
+  - A print is sampled at 0.7 of the output pixel's footprint (`PRINT_FOOTPRINT`), so its mip level keeps small text
+    crisp. At render scale 1 the lookup leaves out the frame's jitter; below it the jitter stays, and TAA gathers the
+    text at full resolution.
 - **Post**: GTAO, TAA, bloom, subtle depth of field, a filmic tonemap and grain, from `zenith-post`. TAA smooths the
   edges of the sheets and leaves the inside of a printed face as the lit pass drew it
   (`PostStack::surface_velocity`).

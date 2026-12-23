@@ -21,6 +21,7 @@ members = [
     "shot",
     "stream",
     "tools/bench",
+    "tools/fidelity",
     "view",
     "web",
 ]

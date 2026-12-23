@@ -7,14 +7,13 @@ struct ResolvedAlpha {
 
 @fragment
 fn resolve_alpha(in: FullscreenOut) -> ResolvedAlpha {
-    let n = neighborhood(in);
+    let resolved = temporal(in);
     var out: ResolvedAlpha;
-    if (n.alpha_hi <= 0.0 && n.box_hi.x <= 0.0) {
-        out.history = vec4f(0.0, 0.0, 0.0, params.history_cap);
+    if (resolved.empty) {
+        out.history = vec4f(0.0, 0.0, 0.0, remember(Memory(params.history_cap, vec2f(0.0)), in.position.xy));
         out.alpha = 0.0;
         return out;
     }
-    let resolved = temporal(in, n);
     var alpha = resolved.alpha;
     if (resolved.reprojected) {
         let previous = textureSampleLevel(alpha_history, linear_clamp, resolved.history_uv, 0.0).r;

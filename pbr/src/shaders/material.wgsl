@@ -24,7 +24,8 @@ fn unpack_srgb(packed: u32) -> vec4f {
 fn material_coverage(uv: vec2f, index: u32) -> f32 {
     let instance = instances[index];
     let material = materials[instance_material(instance)];
-    let texel = textureSample(base_color_map, material_sampler, uv);
+    let sharper = log2(texture_footprint());
+    let texel = textureSampleBias(base_color_map, material_sampler, uv, sharper);
     let alpha = texel.a * material.base_color.a * unpack_srgb(instance.base_color).a;
     return alpha - material.alpha_cutoff;
 }
@@ -32,11 +33,12 @@ fn material_coverage(uv: vec2f, index: u32) -> f32 {
 fn material_surface(in: MeshOut, front: bool) -> Surface {
     let instance = instances[in.instance];
     let material = materials[instance_material(instance)];
-    let base_texel = textureSample(base_color_map, material_sampler, in.uv);
-    let mr_texel = textureSample(metallic_roughness_map, material_sampler, in.uv);
-    let normal_texel = textureSample(normal_map, material_sampler, in.uv).xyz;
-    let occlusion_texel = textureSample(occlusion_map, material_sampler, in.uv).r;
-    let emissive_texel = textureSample(emissive_map, material_sampler, in.uv).rgb;
+    let sharper = log2(texture_footprint());
+    let base_texel = textureSampleBias(base_color_map, material_sampler, in.uv, sharper);
+    let mr_texel = textureSampleBias(metallic_roughness_map, material_sampler, in.uv, sharper);
+    let normal_texel = textureSampleBias(normal_map, material_sampler, in.uv, sharper).xyz;
+    let occlusion_texel = textureSampleBias(occlusion_map, material_sampler, in.uv, sharper).r;
+    let emissive_texel = textureSampleBias(emissive_map, material_sampler, in.uv, sharper).rgb;
     let tint = unpack_srgb(instance.base_color);
     let instance_surface = unpack4x8unorm(instance.surface);
     let instance_glow = unpack_srgb(instance.emissive).rgb * unpack2x16float(instance.surface).y;

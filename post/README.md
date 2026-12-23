@@ -84,14 +84,26 @@ Why this order:
 - `PostStack::surface_velocity` takes a `SURFACE_VELOCITY_FORMAT` target whose third channel names the surface in each
   pixel, 0 for none. At native resolution, a pixel whose whole 3x3 neighborhood is one surface takes its own sample
   instead of the reconstruction filter's. Use it for surfaces whose texture lookup cancels the jitter, such as print.
-- Catmull-Rom history fetch.
-- Variance clipping in YCoCg, intersected with the min/max box, on Reinhard-weighted samples.
-- A confidence count in the history alpha drives the blend. It resets while the history is not valid
-  (`Targets::history_valid`: the first frame after a rebuild that could not keep it), on off-screen history
-  and on `reset()`, and is capped lower while the camera moves. A render-scale change keeps the history.
-- Output is at output resolution, so render scale below 1 is temporal upscaling.
-- Ping-pong `Rgba16Float` history at output resolution, colour in RGB and the confidence in alpha. It is TAA's
-  only output: `TaaOutput::color` is the current half of the pair, and the passes after TAA build their bind
+- Output is at output resolution, so render scale below 1 is temporal upscaling. Each output pixel weighs the 3x3
+  rendered pixels around it by their distance: over one output pixel where the history is good, so detail finer than the
+  render resolution builds up, and over one rendered pixel where it is not, so a fresh area is smooth. A frame whose
+  samples all land far from an output pixel changes it little.
+- Scenes that sample textures scale their gradients by `texture_footprint()`, or bias the mip level by its `log2`. It is
+  the render scale while the camera is jittered and 1 otherwise. Without it a texture is read too blurred for TAA to
+  restore.
+- Catmull-Rom history fetch, held to a quarter beyond its darkest and brightest tap, so bright lights get no dark rings.
+- Variance clipping on luminance and two colour differences of Reinhard-weighted samples. The box is half as wide again
+  while a pixel stands still.
+- A line thinner than a rendered pixel is missing from most frames, and clipping would erase it. Where the history
+  leaves the box, four taps one rendered pixel to its sides tell a thin line, which is kept, from a trail, which is not.
+- A confidence count drives the blend. It resets while the history is not valid (`Targets::history_valid`: the first
+  frame after a rebuild that could not keep it), on off-screen history and on `reset()`, and is capped lower while the
+  camera moves. It drops where the history moved differently from this pixel, which is what something uncovered or
+  covered looks like. A render-scale change keeps the history.
+- `history_frames` and `moving_history_frames` cap the confidence at rest and in motion. Higher is steadier and lags
+  more. `variance_gamma` widens the clipping box: higher flickers less and trails more.
+- Ping-pong `Rgba16Float` history at output resolution, colour in RGB, the confidence and the last motion packed in alpha.
+  It is TAA's only output: `TaaOutput::color` is the current half of the pair, and the passes after TAA build their bind
   groups per parity (`ResizeCx::by_parity`) and read only its RGB.
 
 **Depth of field** (`DepthOfField`, `DofSettings`):

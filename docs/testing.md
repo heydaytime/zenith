@@ -78,6 +78,25 @@ reads several times longer than flat out.
 `bun tools/speed.ts` measures the scenes in the [front page's table](../README.md#how-fast) three times each, keeps the
 best median, and writes the table.
 
+## Anti-aliasing and upscaling
+
+```sh
+cargo run --release -p zenith-fidelity -- --paths planet-slow,magazine-fast --scales 0.5,0.67
+```
+
+This flies a camera along fixed paths at each render scale and compares what anti-aliasing made with the truth: the same
+frames drawn at sixteen times the pixels and shrunk. It scores the picture in motion, eight frames after stopping and at rest:
+
+| Column | Is |
+| --- | --- |
+| `error`, `psnr`, `ssim` | How far the picture is from the truth. Lower is better for `error`, higher for the others |
+| `edges` | How far its edges are from the true ones. Lower is better |
+| `detail` | Its sharpness as a share of the truth's. 1 is right, less is blurred |
+| `shimmer` | How differently from the truth it changes between two frames in motion. Lower is better |
+| `flicker` | How much a still picture changes from frame to frame. Lower is better |
+
+The truth is kept in `target/fidelity`. Delete it after a change to what a scene draws. `--save` stores the pictures it scored.
+
 ## In the browser
 
 ```sh

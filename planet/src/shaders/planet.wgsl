@@ -472,8 +472,9 @@ fn fs_planet(in: FullscreenOut) -> PlanetOut {
     let ray = make_ray(view.eye.xyz, direction);
     var pixel: Pixel;
     pixel.angle = 2.0 * length(view.up.xyz) * frame.viewport.w / scale;
-    let step_x = view.right.xyz * (2.0 * frame.viewport.z);
-    let step_y = -view.up.xyz * (2.0 * frame.viewport.w);
+    let pixel_span = 2.0 * texture_footprint();
+    let step_x = view.right.xyz * (pixel_span * frame.viewport.z);
+    let step_y = -view.up.xyz * (pixel_span * frame.viewport.w);
     pixel.ddx = (step_x - direction * dot(direction, step_x)) / scale;
     pixel.ddy = (step_y - direction * dot(direction, step_y)) / scale;
     let bottom = bottom_radius();
