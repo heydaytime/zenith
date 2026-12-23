@@ -44,6 +44,22 @@ pub(crate) fn depth_entry(
     }
 }
 
+pub(crate) fn exact_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 pub(crate) fn texture_entry(
     binding: u32,
     visibility: wgpu::ShaderStages,

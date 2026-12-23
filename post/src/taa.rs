@@ -9,11 +9,11 @@ use zenith_core::texture::memory::TrackedBuffer;
 use zenith_core::wgpu;
 
 use crate::common::{self, Bind, FRAGMENT, Getter, HISTORY_FORMAT};
+use crate::motion::motion_parts;
 
 const SOURCE: &str = include_str!("taa.wgsl");
 const ALPHA: &str = include_str!("taa_alpha.wgsl");
-const VELOCITY: &str = "@group(1) @binding(4) var velocity: texture_2d<f32>;\nfn object_motion(coord: vec2i) -> vec2f { return textureLoad(velocity, coord, 0).xy; }";
-const NO_VELOCITY: &str = "fn object_motion(coord: vec2i) -> vec2f { return vec2f(0.0); }";
+const VELOCITY: &str = "@group(1) @binding(4) var velocity: texture_2d<f32>;";
 const SURFACES: &str =
     "fn surface_of(coord: vec2i) -> f32 { return textureLoad(velocity, coord, 0).z; }";
 const NO_SURFACES: &str = "fn surface_of(coord: vec2i) -> f32 { return 0.0; }";
@@ -47,16 +47,16 @@ impl Motion {
     }
 }
 
-pub(crate) fn shader_parts(motion: Motion, alpha: bool) -> [&'static str; 7] {
+pub(crate) fn shader_parts(motion: Motion, alpha: bool) -> [&'static str; 9] {
+    let [camera, velocity, motion_at] =
+        motion_parts((motion != Motion::Camera).then_some(VELOCITY));
     [
         shader::GLOBALS,
         shader::FULLSCREEN,
         shader::COLOR,
-        if motion == Motion::Camera {
-            NO_VELOCITY
-        } else {
-            VELOCITY
-        },
+        camera,
+        velocity,
+        motion_at,
         if motion == Motion::Surfaces {
             SURFACES
         } else {

@@ -13,11 +13,14 @@ const COMMON: &str = include_str!("ao_common.wgsl");
 const MAIN: &str = include_str!("ao_main.wgsl");
 const NORMALS_FROM_DEPTH: &str = include_str!("ao_normals_depth.wgsl");
 const NORMALS_GIVEN: &str = include_str!("ao_normals_given.wgsl");
+const FAR: &str = include_str!("ao_far.wgsl");
 const FILTER: &str = include_str!("ao_filter.wgsl");
+pub const AO_READ: &str = include_str!("ao_read.wgsl");
 const UPSAMPLE: &str = include_str!("ao_upsample.wgsl");
 const COMPOSITE: &str = include_str!("ao_composite.wgsl");
 
-const RAW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+const FAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+pub const HALF_AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 pub const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 pub(crate) fn main_parts(given_normals: bool) -> [&'static str; 5] {
@@ -29,12 +32,20 @@ pub(crate) fn main_parts(given_normals: bool) -> [&'static str; 5] {
     [shader::GLOBALS, shader::FULLSCREEN, COMMON, normals, MAIN]
 }
 
-pub(crate) fn stage_parts(stage: &'static str) -> [&'static str; 4] {
-    [shader::GLOBALS, shader::FULLSCREEN, COMMON, stage]
+pub(crate) fn far_parts() -> [&'static str; 4] {
+    [shader::GLOBALS, shader::FULLSCREEN, COMMON, FAR]
+}
+
+pub(crate) fn filter_parts() -> [&'static str; 4] {
+    [shader::GLOBALS, shader::FULLSCREEN, COMMON, FILTER]
+}
+
+pub(crate) fn reading_parts(stage: &'static str) -> [&'static str; 4] {
+    [shader::GLOBALS, shader::FULLSCREEN, AO_READ, stage]
 }
 
 #[cfg(test)]
-pub(crate) const STAGES: [&str; 3] = [FILTER, UPSAMPLE, COMPOSITE];
+pub(crate) const READERS: [&str; 2] = [UPSAMPLE, COMPOSITE];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AoSettings {
@@ -66,10 +77,26 @@ pub struct AoInputs {
 }
 
 #[derive(Debug)]
+pub struct HalfAo<W> {
+    pub pass: PassHandle<Gtao<W>>,
+    pub visibility: TargetId,
+    depth: TargetId,
+    params: wgpu::Buffer,
+}
+
+#[derive(Debug)]
 pub struct AoOutput<W> {
     pub pass: PassHandle<Gtao<W>>,
     pub ao: TargetId,
-    params: wgpu::Buffer,
+}
+
+impl<W> HalfAo<W> {
+    fn reads(&self) -> Vec<Binding> {
+        vec![
+            Binding::Color(0, self.visibility),
+            Binding::Depth(1, self.depth),
+        ]
+    }
 }
 
 #[repr(C)]
@@ -103,25 +130,68 @@ impl<W: 'static> Gtao<W> {
         inputs: AoInputs,
         settings: Getter<W, AoSettings>,
     ) -> AoOutput<W> {
+        let half = Self::add_half(graph, gpu, inputs, settings);
+        let ao = graph.transient(TargetDesc::new("ao", AO_FORMAT, TargetSize::Render(1.0)));
+        let upsample = Stage::new(
+            gpu,
+            StageDesc {
+                label: "ao.upsample",
+                shader: &reading_parts(UPSAMPLE),
+                entry: "upsample",
+                reads: half.reads(),
+                writes: vec![ao],
+                formats: &[AO_FORMAT],
+            },
+            half.params,
+        );
+        graph.add_pass(StagePass::new(upsample));
+        AoOutput {
+            pass: half.pass,
+            ao,
+        }
+    }
+
+    pub fn add_half(
+        graph: &mut Graph<W>,
+        gpu: &Gpu,
+        inputs: AoInputs,
+        settings: Getter<W, AoSettings>,
+    ) -> HalfAo<W> {
+        let far = graph.transient(TargetDesc::new(
+            "ao.far",
+            FAR_FORMAT,
+            TargetSize::Render(0.25),
+        ));
         let raw = graph.transient(TargetDesc::new(
             "ao.raw",
-            RAW_FORMAT,
+            HALF_AO_FORMAT,
             TargetSize::Render(0.5),
         ));
         let across = graph.transient(TargetDesc::new(
             "ao.across",
-            RAW_FORMAT,
+            HALF_AO_FORMAT,
             TargetSize::Render(0.5),
         ));
         let filtered = graph.transient(TargetDesc::new(
             "ao.filtered",
-            RAW_FORMAT,
+            HALF_AO_FORMAT,
             TargetSize::Render(0.5),
         ));
-        let ao = graph.transient(TargetDesc::new("ao", AO_FORMAT, TargetSize::Render(1.0)));
         let params = common::uniform::<Params>(gpu, "ao.params");
         let buffer: wgpu::Buffer = (*params).clone();
-        let mut reads = vec![Binding::Depth(0, inputs.depth)];
+        let far_depth = Stage::new(
+            gpu,
+            StageDesc {
+                label: "ao.far",
+                shader: &far_parts(),
+                entry: "far_depth",
+                reads: vec![Binding::Depth(0, inputs.depth)],
+                writes: vec![far],
+                formats: &[FAR_FORMAT],
+            },
+            buffer.clone(),
+        );
+        let mut reads = vec![Binding::Depth(0, inputs.depth), Binding::Exact(2, far)];
         if let Some(normals) = inputs.normals {
             reads.push(Binding::Color(1, normals));
         }
@@ -133,7 +203,7 @@ impl<W: 'static> Gtao<W> {
                 entry: "gtao",
                 reads,
                 writes: vec![raw],
-                formats: &[RAW_FORMAT],
+                formats: &[HALF_AO_FORMAT],
             },
             buffer.clone(),
         );
@@ -142,29 +212,18 @@ impl<W: 'static> Gtao<W> {
                 gpu,
                 StageDesc {
                     label,
-                    shader: &stage_parts(FILTER),
+                    shader: &filter_parts(),
                     entry,
                     reads: vec![Binding::Color(0, read)],
                     writes: vec![write],
-                    formats: &[RAW_FORMAT],
+                    formats: &[HALF_AO_FORMAT],
                 },
                 buffer.clone(),
             )
         };
         let denoise_x = denoise("ao.denoise_x", "denoise_x", raw, across);
         let denoise_y = denoise("ao.denoise_y", "denoise_y", across, filtered);
-        let upsample = Stage::new(
-            gpu,
-            StageDesc {
-                label: "ao.upsample",
-                shader: &stage_parts(UPSAMPLE),
-                entry: "upsample",
-                reads: vec![Binding::Color(0, filtered), Binding::Depth(1, inputs.depth)],
-                writes: vec![ao],
-                formats: &[AO_FORMAT],
-            },
-            buffer.clone(),
-        );
+        graph.add_pass(StagePass::new(far_depth));
         let pass = graph.add_pass(Self {
             settings,
             depth: inputs.depth,
@@ -175,10 +234,10 @@ impl<W: 'static> Gtao<W> {
         });
         graph.add_pass(StagePass::new(denoise_x));
         graph.add_pass(StagePass::new(denoise_y));
-        graph.add_pass(StagePass::new(upsample));
-        AoOutput {
+        HalfAo {
             pass,
-            ao,
+            visibility: filtered,
+            depth: inputs.depth,
             params: buffer,
         }
     }
@@ -231,24 +290,26 @@ impl AoComposite {
         graph: &mut Graph<W>,
         gpu: &Gpu,
         color: TargetId,
-        ao: &AoOutput<W>,
+        ao: HalfAo<W>,
     ) -> TargetId {
         let output = graph.transient(TargetDesc::new(
             "ao.composite",
             gpu.hdr_format(),
             TargetSize::Render(1.0),
         ));
+        let mut reads = ao.reads();
+        reads.push(Binding::Color(2, color));
         let stage = Stage::new(
             gpu,
             StageDesc {
                 label: "ao.composite",
-                shader: &stage_parts(COMPOSITE),
+                shader: &reading_parts(COMPOSITE),
                 entry: "composite",
-                reads: vec![Binding::Color(0, color), Binding::Color(1, ao.ao)],
+                reads,
                 writes: vec![output],
                 formats: &[gpu.hdr_format()],
             },
-            ao.params.clone(),
+            ao.params,
         );
         graph.add_pass(StagePass::new(stage));
         output

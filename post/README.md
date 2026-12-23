@@ -28,6 +28,10 @@ The stack also takes `ambient_occlusion`, `motion_blur`, `auto_exposure` and `sh
 composite AO return `PostError::MissingDepth` without it. Each frame with TAA on, set
 `camera.jitter_px = zenith_post::jitter(frame_index, render_scale)`.
 
+Give `velocity` everything that writes depth: how far each surface moved across the picture since the last frame, the
+camera's motion included and its jitter left out, as a share of the picture (`VELOCITY_FORMAT`). Zero means it stood still
+in the picture, like a thing the camera carries. Only where nothing was drawn, at depth 0, is the camera's own motion used.
+
 `PostStack::alpha` carries the scene's alpha to the output, for a canvas composited over a page. The scene
 writes premultiplied colour with its coverage in alpha. TAA keeps alpha in its own `R16Float` history, clamped to
 the neighbourhood like colour, and Finish reads it from there (`FinishAlpha::InTarget`). A pixel whose whole
@@ -54,7 +58,7 @@ only what the scene covers. Ambient occlusion, depth of field, motion blur and s
 Why this order:
 
 - **AO first.** Occlusion darkens ambient light, so it belongs in lighting. In lighting
-  mode the product samples the `ao` target (`AO_FORMAT`, 1 = unoccluded) in its lit pass.
+  mode the lit pass samples the `ao` target (`AO_FORMAT`, 1 = unoccluded) or upsamples the half-resolution one itself.
   Composite mode multiplies the whole lit image instead. That is a fallback for passes that
   cannot sample the target, and it runs before TAA so its half-res noise is filtered
   temporally too.
@@ -79,8 +83,8 @@ Why this order:
 **TAA** (`Taa`, `TaaSettings`):
 
 - Halton(2,3) jitter. Its phase count grows as render scale falls (8 at native, 32 at 0.5).
-- Reprojection from the closest depth in a 3x3 neighborhood, or from the velocity target
-  when given (`VELOCITY_FORMAT`, NDC delta).
+- Reprojection from the closest depth in a 3x3 neighborhood: with the velocity target when given, otherwise with the
+  camera's motion.
 - `PostStack::surface_velocity` takes a `SURFACE_VELOCITY_FORMAT` target whose third channel names the surface in each
   pixel, 0 for none. At native resolution, a pixel whose whole 3x3 neighborhood is one surface takes its own sample
   instead of the reconstruction filter's. Use it for surfaces whose texture lookup cancels the jitter, such as print.
@@ -92,6 +96,7 @@ Why this order:
   the render scale while the camera is jittered and 1 otherwise. Without it a texture is read too blurred for TAA to
   restore.
 - Catmull-Rom history fetch, held to a quarter beyond its darkest and brightest tap, so bright lights get no dark rings.
+  A pixel that has not moved reads its own texel alone.
 - Variance clipping on luminance and two colour differences of Reinhard-weighted samples. The box is half as wide again
   while a pixel stands still.
 - A line thinner than a rendered pixel is missing from most frames, and clipping would erase it. Where the history
@@ -120,12 +125,31 @@ Why this order:
 
 - Horizon-based visibility at half resolution: slices × steps per side, with a world-space
   radius and falloff.
+- Steps of 16 pixels or more read a quarter-size target of distances (`ao.far`), so a wide radius costs little more than a
+  narrow one. Each texel holds one real pixel of its 4x4 block, never an average, so thin rails cast no halo.
 - Normals come from depth (the shorter of each pair of neighbor differences), or from a given
   view-space normal target, tilted toward the eye where a bump would face away from it.
 - A 4x4 Bayer rotation, cancelled exactly by a 5x5 tent denoise that rejects taps across
   depth edges. The tent is separable, so the denoise runs as two 5-tap passes (`ao.denoise_x`, `ao.denoise_y`);
   each rejects taps by their depth against the centre of its own line.
-- A depth-aware bilinear upsample to an `R8Unorm` target at render resolution.
+- A depth-aware bilinear upsample to an `R8Unorm` target at render resolution (`AoOutput::ao`).
+
+`Gtao::add_half` leaves that last pass out, for a lit pass that upsamples as it shades, which costs less than a pass of its
+own. `HalfAo::visibility` is the filtered occlusion at half resolution (`HALF_AO_FORMAT`): red is the visibility, 1 where
+nothing occludes, and green is the distance along the view direction in world units. Its texel `t` holds pixel `2t`. Put
+`AO_READ` after `shader::GLOBALS` in the lit shader and give it the texture and the fragment's own position:
+
+```wgsl
+@group(1) @binding(0) var half_ao: texture_2d<f32>;
+
+@fragment
+fn lit(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let visible = ambient_visibility(half_ao, position);
+    return vec4f(ambient_light(position) * visible, 1.0);
+}
+```
+
+The position's depth must be the one the prepass wrote, so a pass that draws without depth cannot use it.
 
 **Auto exposure** (`AutoExposure`, `ExposureSettings`):
 
@@ -143,16 +167,18 @@ Why this order:
 - Lift, gamma and gain, plus contrast about 18% grey, and saturation.
 - AgX or PBR Neutral curve.
 - Radial chromatic aberration (1.0 is a subtle fringe) and vignette.
-- Film grain: smooth value noise, reseeded every frame and weighted toward midtones, added
-  in display space so its strength is even across luminance.
+- Film grain: smooth value noise from a repeating 256x256 texture, shifted at random every frame and weighted toward
+  midtones, added in display space so its strength is even across luminance.
 
 **Motion blur** (`MotionBlur`, `MotionBlurSettings`):
 
-- Per-pixel motion from the velocity target when present, otherwise from reprojecting depth
+- Per-pixel motion from the velocity target when given, otherwise from reprojecting depth
   with the previous view-projection (camera motion).
 - Scaled by `shutter` (0.5 is a 180-degree shutter) and clamped to `max_blur` × height.
 - `samples` taps along the motion with McGuire-style depth-aware weights, so a static
-  background does not smear over a sharp foreground.
+  background does not smear over a sharp foreground. Where both ends of a pixel's streak move as it does, as when the camera
+  turns, the weights are those of one moving surface and no tap looks up its own motion. A still thing thinner than half
+  that streak then smears.
 - There is no tile-max dilation, so a fast object's blur stays inside its own silhouette
   against a background that is not moving.
 

@@ -1,7 +1,7 @@
 @group(1) @binding(0) var source: texture_2d<f32>;
 
-fn tap(uv: vec2f, offset: vec2f) -> vec3f {
-    return textureSampleLevel(source, linear_clamp, uv + offset, 0.0).rgb;
+fn tap(uv: vec2f) -> vec3f {
+    return textureSampleLevel(source, linear_clamp, uv, 0.0).rgb;
 }
 
 fn karis_weight(c: vec3f) -> f32 {
@@ -18,19 +18,19 @@ struct Taps {
 fn gather13(uv: vec2f) -> Taps {
     let t = 1.0 / vec2f(textureDimensions(source, 0));
     var s: Taps;
-    s.a = tap(uv, t * vec2f(-2.0, -2.0));
-    s.b = tap(uv, t * vec2f(0.0, -2.0));
-    s.c = tap(uv, t * vec2f(2.0, -2.0));
-    s.d = tap(uv, t * vec2f(-2.0, 0.0));
-    s.e = tap(uv, vec2f(0.0));
-    s.f = tap(uv, t * vec2f(2.0, 0.0));
-    s.g = tap(uv, t * vec2f(-2.0, 2.0));
-    s.h = tap(uv, t * vec2f(0.0, 2.0));
-    s.i = tap(uv, t * vec2f(2.0, 2.0));
-    s.j = tap(uv, t * vec2f(-1.0, -1.0));
-    s.k = tap(uv, t * vec2f(1.0, -1.0));
-    s.l = tap(uv, t * vec2f(-1.0, 1.0));
-    s.m = tap(uv, t * vec2f(1.0, 1.0));
+    s.a = tap(uv + t * vec2f(-2.0, -2.0));
+    s.b = tap(uv + t * vec2f(0.0, -2.0));
+    s.c = tap(uv + t * vec2f(2.0, -2.0));
+    s.d = tap(uv + t * vec2f(-2.0, 0.0));
+    s.e = tap(uv);
+    s.f = tap(uv + t * vec2f(2.0, 0.0));
+    s.g = tap(uv + t * vec2f(-2.0, 2.0));
+    s.h = tap(uv + t * vec2f(0.0, 2.0));
+    s.i = tap(uv + t * vec2f(2.0, 2.0));
+    s.j = tap(uv + t * vec2f(-1.0, -1.0));
+    s.k = tap(uv + t * vec2f(1.0, -1.0));
+    s.l = tap(uv + t * vec2f(-1.0, 1.0));
+    s.m = tap(uv + t * vec2f(1.0, 1.0));
     return s;
 }
 
@@ -64,11 +64,14 @@ fn downsample_karis(in: FullscreenOut) -> @location(0) vec4f {
 
 @fragment
 fn upsample(in: FullscreenOut) -> @location(0) vec4f {
-    let t = 1.0 / vec2f(textureDimensions(source, 0));
-    var color = tap(in.uv, vec2f(0.0)) * 4.0;
-    color += (tap(in.uv, t * vec2f(0.0, -1.0)) + tap(in.uv, t * vec2f(-1.0, 0.0))
-        + tap(in.uv, t * vec2f(1.0, 0.0)) + tap(in.uv, t * vec2f(0.0, 1.0))) * 2.0;
-    color += tap(in.uv, t * vec2f(-1.0, -1.0)) + tap(in.uv, t * vec2f(1.0, -1.0))
-        + tap(in.uv, t * vec2f(-1.0, 1.0)) + tap(in.uv, t * vec2f(1.0, 1.0));
-    return vec4f(color / 16.0, 1.0);
+    let size = vec2f(textureDimensions(source, 0));
+    let at = in.uv * size - 0.5;
+    let base = floor(at);
+    let f = at - base;
+    let near = (base - 0.5 + (2.0 - f) / (3.0 - 2.0 * f)) / size;
+    let far = (base + 1.5 + f / (1.0 + 2.0 * f)) / size;
+    let share = (1.0 + 2.0 * f) * 0.25;
+    let above = mix(tap(near), tap(vec2f(far.x, near.y)), share.x);
+    let below = mix(tap(vec2f(near.x, far.y)), tap(far), share.x);
+    return vec4f(mix(above, below, share.y), 1.0);
 }

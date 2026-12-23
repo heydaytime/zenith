@@ -15,6 +15,7 @@ struct TaaParams {
 const KERNEL: f32 = 2.29;
 const OVERSHOOT: f32 = 0.25;
 const STILL_GAMMA: f32 = 1.5;
+const STILL: f32 = 1.0 / 256.0;
 const CLIPPED: f32 = 0.0005;
 const RIDGE_HOLD: f32 = 0.95;
 const RIDGE_LEVEL: vec2f = vec2f(0.2, 0.6);
@@ -117,18 +118,6 @@ fn clip_to_box(value: vec3f, center: vec3f, extents: vec3f) -> vec3f {
     let units = abs(offset / max(extents, vec3f(1e-5)));
     let largest = max(units.x, max(units.y, units.z));
     return select(value, center + offset / largest, largest > 1.0);
-}
-
-fn camera_motion(coord: vec2i, texel_uv: vec2f, unjittered_uv: vec2f, depth_value: f32) -> vec4f {
-    let ndc = vec2f(texel_uv.x * 2.0 - 1.0, 1.0 - texel_uv.y * 2.0);
-    let world = frame.inv_view_proj * vec4f(ndc, depth_value, 1.0);
-    let previous = frame.prev_view_proj * world;
-    if (previous.w <= 1e-6 * abs(world.w)) {
-        return vec4f(0.0, 0.0, 0.0, 1.0);
-    }
-    let prev_ndc = previous.xy / previous.w;
-    let prev_uv = vec2f(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
-    return vec4f(unjittered_uv - prev_uv, 0.0, 0.0);
 }
 
 struct Nearest {
@@ -244,17 +233,11 @@ fn temporal(in: FullscreenOut) -> Temporal {
 
     let nearest = nearest_surface(center);
     let texel_uv = (vec2f(nearest.coord) + 0.5) / params.render_size;
-    var motion = object_motion(nearest.coord);
-    var behind = 0.0;
-    if (motion.x == 0.0 && motion.y == 0.0) {
-        let camera = camera_motion(nearest.coord, texel_uv, texel_uv - jitter_px / params.render_size, nearest.depth);
-        motion = camera.xy;
-        behind = camera.w;
-    }
-    let motion_px = motion * params.output_size;
+    let motion = motion_at(nearest.coord, texel_uv, nearest.depth);
+    let motion_px = motion.uv * params.output_size;
     let speed = length(motion_px);
-    let history_uv = uv - motion;
-    let offscreen = any(history_uv < vec2f(0.0)) || any(history_uv > vec2f(1.0)) || behind > 0.5;
+    let history_uv = uv - motion.uv;
+    let offscreen = any(history_uv < vec2f(0.0)) || any(history_uv > vec2f(1.0)) || motion.behind;
     let reprojected = !offscreen && params.reset < 0.5;
 
     let cap = mix(params.history_cap, params.moving_cap, clamp(speed * 0.125, 0.0, 1.0));
@@ -262,7 +245,12 @@ fn temporal(in: FullscreenOut) -> Temporal {
     var confidence = 0.0;
     var same_motion = 0.0;
     if (reprojected) {
-        previous = to_working(sample_history(history_uv));
+        if (speed > STILL) {
+            previous = sample_history(history_uv);
+        } else {
+            previous = history_tap(history_uv);
+        }
+        previous = to_working(previous);
         let memory = recall(textureSampleLevel(history, nearest_clamp, history_uv, 0.0).a);
         let apart = length(memory.motion - motion_px);
         same_motion = agreement(apart, speed, SAME_MOTION);

@@ -5,7 +5,9 @@ mod depth;
 mod dof;
 mod exposure;
 mod finish;
+mod grain;
 mod jitter;
+mod motion;
 mod motion_blur;
 mod stack;
 mod stage;
@@ -13,7 +15,9 @@ mod taa;
 mod tonemap;
 mod upscale;
 
-pub use ao::{AO_FORMAT, AoComposite, AoInputs, AoOutput, AoSettings, Gtao};
+pub use ao::{
+    AO_FORMAT, AO_READ, AoComposite, AoInputs, AoOutput, AoSettings, Gtao, HALF_AO_FORMAT, HalfAo,
+};
 pub use bloom::{Bloom, BloomOutput};
 pub use common::{Getter, HISTORY_FORMAT, LDR_FORMAT, Resolution};
 pub use depth::DepthResolve;
@@ -119,8 +123,10 @@ mod tests {
     fn ao_shaders_are_valid_wgsl() {
         check_wgsl("ao", &crate::ao::main_parts(false)).unwrap();
         check_wgsl("ao.normals", &crate::ao::main_parts(true)).unwrap();
-        for stage in crate::ao::STAGES {
-            check_wgsl("ao.stage", &crate::ao::stage_parts(stage)).unwrap();
+        check_wgsl("ao.far", &crate::ao::far_parts()).unwrap();
+        check_wgsl("ao.filter", &crate::ao::filter_parts()).unwrap();
+        for stage in crate::ao::READERS {
+            check_wgsl("ao.reader", &crate::ao::reading_parts(stage)).unwrap();
         }
     }
 

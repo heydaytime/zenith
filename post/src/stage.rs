@@ -13,12 +13,15 @@ pub(crate) const PARAMS_BINDING: u32 = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Binding {
     Color(u32, TargetId),
+    Exact(u32, TargetId),
     Depth(u32, TargetId),
 }
 
 impl Binding {
     fn parts(self) -> (u32, TargetId) {
-        let (Self::Color(binding, target) | Self::Depth(binding, target)) = self;
+        let (Self::Color(binding, target)
+        | Self::Exact(binding, target)
+        | Self::Depth(binding, target)) = self;
         (binding, target)
     }
 }
@@ -51,6 +54,7 @@ impl Stage {
             .iter()
             .map(|read| match read {
                 Binding::Color(binding, _) => common::texture_entry(*binding, FRAGMENT),
+                Binding::Exact(binding, _) => common::exact_entry(*binding, FRAGMENT),
                 Binding::Depth(binding, _) => common::depth_entry(*binding, FRAGMENT),
             })
             .collect();

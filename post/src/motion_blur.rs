@@ -6,17 +6,20 @@ use zenith_core::shader;
 use zenith_core::texture::memory::TrackedBuffer;
 
 use crate::common::{self, Getter, Resolution};
+use crate::motion::motion_parts;
 use crate::stage::{Binding, Stage, StageDesc};
 
 const SOURCE: &str = include_str!("motion_blur.wgsl");
-const VELOCITY: &str = "@group(1) @binding(2) var velocity: texture_2d<f32>;\nfn object_motion(coord: vec2i) -> vec2f { return textureLoad(velocity, coord, 0).xy; }";
-const NO_VELOCITY: &str = "fn object_motion(coord: vec2i) -> vec2f { return vec2f(0.0); }";
+const VELOCITY: &str = "@group(1) @binding(2) var velocity: texture_2d<f32>;";
 
-pub(crate) fn shader_parts(velocity: bool) -> [&'static str; 4] {
+pub(crate) fn shader_parts(velocity: bool) -> [&'static str; 6] {
+    let [camera, velocity, motion_at] = motion_parts(velocity.then_some(VELOCITY));
     [
         shader::GLOBALS,
         shader::FULLSCREEN,
-        if velocity { VELOCITY } else { NO_VELOCITY },
+        camera,
+        velocity,
+        motion_at,
         SOURCE,
     ]
 }

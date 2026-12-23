@@ -14,11 +14,6 @@ struct RcasParams {
 
 const RCAS_LIMIT: f32 = 0.25 - 1.0 / 16.0;
 
-fn rcas_tap(pixel: vec2i) -> vec3f {
-    let size = vec2i(textureDimensions(source, 0));
-    return textureLoad(source, clamp(pixel, vec2i(0), size - 1), 0).rgb;
-}
-
 fn rcas_luma(color: vec3f) -> f32 {
     return color.b * 0.5 + (color.r * 0.5 + color.g);
 }
@@ -29,12 +24,11 @@ fn max3(v: vec3f) -> f32 {
 
 @fragment
 fn rcas_sharpen(in: FullscreenOut) -> @location(0) vec4f {
-    let pixel = vec2i(in.position.xy);
-    let b = rcas_tap(pixel + vec2i(0, -1));
-    let d = rcas_tap(pixel + vec2i(-1, 0));
-    let e = rcas_tap(pixel);
-    let f = rcas_tap(pixel + vec2i(1, 0));
-    let h = rcas_tap(pixel + vec2i(0, 1));
+    let b = textureSampleLevel(source, nearest_clamp, in.uv, 0.0, vec2i(0, -1)).rgb;
+    let d = textureSampleLevel(source, nearest_clamp, in.uv, 0.0, vec2i(-1, 0)).rgb;
+    let e = textureSampleLevel(source, nearest_clamp, in.uv, 0.0).rgb;
+    let f = textureSampleLevel(source, nearest_clamp, in.uv, 0.0, vec2i(1, 0)).rgb;
+    let h = textureSampleLevel(source, nearest_clamp, in.uv, 0.0, vec2i(0, 1)).rgb;
     let low = min(min(b, d), min(f, h));
     let high = max(max(b, d), max(f, h));
     let hit_min = low / max(4.0 * high, vec3f(1e-5));

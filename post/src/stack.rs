@@ -1,7 +1,7 @@
 use zenith_core::graph::{Graph, PassError, PassHandle, TargetDesc, TargetId};
 use zenith_core::{Gpu, ZenithError};
 
-use crate::ao::{AoComposite, AoInputs, AoOutput, AoSettings, Gtao};
+use crate::ao::{AoComposite, AoInputs, AoSettings, Gtao};
 use crate::bloom::{Bloom, BloomOutput};
 use crate::common::{Getter, LDR_FORMAT, Resolution};
 use crate::dof::{DepthOfField, DofInputs, DofOutput, DofSettings};
@@ -64,7 +64,7 @@ impl<W, I, S, O> Effect<W, I, S, O> {
     }
 }
 
-type AoEffect<W> = Effect<W, (TargetId, AoInputs), AoSettings, (TargetId, AoOutput<W>)>;
+type AoEffect<W> = Effect<W, (TargetId, AoInputs), AoSettings, (TargetId, PassHandle<Gtao<W>>)>;
 type SharpenEffect<W> =
     Effect<W, SharpenInputs<W>, SharpenSettings, (Option<TargetId>, PassHandle<Rcas<W>>)>;
 
@@ -80,9 +80,10 @@ fn add_ambient_occlusion<W: 'static>(
     gpu: &Gpu,
     (color, inputs): (TargetId, AoInputs),
     settings: Getter<W, AoSettings>,
-) -> (TargetId, AoOutput<W>) {
-    let output = Gtao::add(graph, gpu, inputs, settings);
-    (AoComposite::add(graph, gpu, color, &output), output)
+) -> (TargetId, PassHandle<Gtao<W>>) {
+    let half = Gtao::add_half(graph, gpu, inputs, settings);
+    let pass = half.pass;
+    (AoComposite::add(graph, gpu, color, half), pass)
 }
 
 fn add_sharpen<W: 'static>(
@@ -119,7 +120,7 @@ pub struct PostStack<W> {
 
 #[derive(Debug)]
 pub struct PostPasses<W> {
-    pub ao: Option<AoOutput<W>>,
+    pub ao: Option<PassHandle<Gtao<W>>>,
     pub taa: Option<TaaOutput<W>>,
     pub dof: Option<DofOutput<W>>,
     pub motion_blur: Option<MotionBlurOutput<W>>,
@@ -298,9 +299,9 @@ impl<W: 'static> PostStack<W> {
                     depth: self.require_depth("ambient occlusion")?,
                     normals: self.normals,
                 };
-                let (composited, output) = effect.add(graph, gpu, (color, inputs));
+                let (composited, pass) = effect.add(graph, gpu, (color, inputs));
                 color = composited;
-                Some(output)
+                Some(pass)
             }
             None => None,
         };

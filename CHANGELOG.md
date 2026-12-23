@@ -8,6 +8,12 @@
 - A sharper picture below full resolution, in motion and at rest. Anti-aliasing now gathers detail finer than the pixels it is
   given and keeps thin lines, and its pass costs less GPU time. Call `texture_footprint()` in a shader of your own to give its
   textures the same detail. `TaaSettings::moving_history_frames` is 4 by default, down from 6.
+- Ambient occlusion and the rest of the camera effects cost less GPU time. Occlusion over a wide radius gains most. A lit pass
+  that upsamples the occlusion itself saves a whole pass: call `Gtao::add_half` and put `AO_READ` in its shader.
+  `AoComposite::add` takes the `HalfAo` that `Gtao::add_half` returns.
+- What moves with a turning camera stays sharp. A velocity of exactly zero used to be read as no velocity at all, so
+  anti-aliasing and motion blur smeared whatever kept pace with the view. Motion blur of a turning camera costs a little
+  over half as much.
 - `zenith-fidelity` measures how close anti-aliasing and upscaling come to a supersampled picture.
 - Your own crate can bring its scene to the browser and command line. `zenith_scenes::add` names it, `tools/build.ts --manifest`
   builds it for a page and `zenith_shot::main` photographs it.

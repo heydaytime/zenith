@@ -1,16 +1,13 @@
+@group(1) @binding(5) var grain_lattice: texture_2d<f32>;
+
 fn film_grain(pixel: vec2f, size: f32, seed: u32) -> f32 {
     let q = pixel / max(size, 1.0);
     let f = fract(q);
     let s = f * f * (3.0 - 2.0 * f);
-    let cell = vec2u(floor(q));
+    let side = textureDimensions(grain_lattice);
     let salt = pcg(seed);
-    let top = pcg(cell.y ^ salt);
-    let bottom = pcg((cell.y + 1u) ^ salt);
-    let n00 = triangular_unit(pcg(cell.x ^ top));
-    let n10 = triangular_unit(pcg((cell.x + 1u) ^ top));
-    let n01 = triangular_unit(pcg(cell.x ^ bottom));
-    let n11 = triangular_unit(pcg((cell.x + 1u) ^ bottom));
-    let value = mix(mix(n00, n10, s.x), mix(n01, n11, s.x), s.y);
+    let start = vec2f(vec2u(salt, salt >> 16u) % side) + 0.5;
+    let value = textureSampleLevel(grain_lattice, linear_repeat, (floor(q) + s + start) / vec2f(side), 0.0).r;
     let contrast = mix(1.0, 1.6, clamp(size - 1.0, 0.0, 1.0));
     return value * contrast;
 }

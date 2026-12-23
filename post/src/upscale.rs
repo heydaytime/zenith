@@ -5,11 +5,13 @@ use zenith_core::graph::{
 };
 use zenith_core::pipeline::RenderPipeline;
 use zenith_core::shader;
+use zenith_core::texture::GpuTexture;
 use zenith_core::texture::memory::TrackedBuffer;
 use zenith_core::wgpu;
 
 use crate::common::{self, Bind, FRAGMENT, Getter, LDR_FORMAT};
-use crate::finish::{FinishSettings, GRAIN};
+use crate::finish::FinishSettings;
+use crate::grain::{self, GRAIN, GRAIN_BINDING};
 use crate::stage::{Binding, PARAMS_BINDING, Stage, StageDesc};
 
 const EASU: &str = include_str!("easu.wgsl");
@@ -127,6 +129,7 @@ pub struct Rcas<W> {
     source: TargetId,
     layout: wgpu::BindGroupLayout,
     params: TrackedBuffer,
+    grain: GpuTexture,
     format: wgpu::TextureFormat,
     pipeline: RenderPipeline,
     group: Option<wgpu::BindGroup>,
@@ -145,6 +148,7 @@ impl<W: 'static> Rcas<W> {
             "rcas",
             &[
                 common::texture_entry(0, FRAGMENT),
+                common::texture_entry(GRAIN_BINDING, FRAGMENT),
                 common::uniform_entry(PARAMS_BINDING, FRAGMENT),
             ],
         );
@@ -165,6 +169,7 @@ impl<W: 'static> Rcas<W> {
             source,
             layout,
             params: common::uniform::<RcasParams>(gpu, "rcas.params"),
+            grain: grain::lattice(gpu),
             format,
             pipeline,
             group: None,
@@ -189,6 +194,7 @@ impl<W: 'static> Pass<W> for Rcas<W> {
             &self.layout,
             &[
                 (0, Bind::View(cx.view(self.source)?)),
+                (GRAIN_BINDING, Bind::View(&self.grain.view)),
                 (PARAMS_BINDING, Bind::Buffer(&self.params)),
             ],
         ));

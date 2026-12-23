@@ -17,11 +17,14 @@ fn ao_distance(depth: f32) -> f32 {
     return frame.position.w / max(depth, 1e-7);
 }
 
-fn ao_view_position(pixel: vec2f, depth: f32) -> vec3f {
+fn ao_view_position(pixel: vec2f, distance: f32) -> vec3f {
     let uv = pixel / ao.full_size;
     let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let distance = ao_distance(depth);
     let lens = vec2f(frame.proj[2][0], frame.proj[2][1]);
     let scale = vec2f(frame.proj[0][0], frame.proj[1][1]);
     return vec3f((ndc + lens) * distance / scale, -distance);
+}
+
+fn pixel_of_block(block: vec2i) -> vec2i {
+    return min(block * 4 + (block.yx & vec2i(3)), vec2i(ao.full_size) - 1);
 }

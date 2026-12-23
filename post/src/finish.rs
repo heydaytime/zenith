@@ -5,16 +5,17 @@ use zenith_core::graph::{
 };
 use zenith_core::pipeline::RenderPipeline;
 use zenith_core::shader;
+use zenith_core::texture::GpuTexture;
 use zenith_core::texture::memory::TrackedBuffer;
 use zenith_core::wgpu;
 
 use crate::common::{self, Bind, FRAGMENT, Getter, LDR_FORMAT};
 use crate::exposure::{EXPOSURE_READ, ExposureBuffer, NO_EXPOSURE};
+use crate::grain::{self, GRAIN, GRAIN_BINDING};
 use crate::tonemap::CURVES;
 use crate::{TonemapSettings, Tonemapper};
 
 const SOURCE: &str = include_str!("finish.wgsl");
-pub(crate) const GRAIN: &str = include_str!("grain.wgsl");
 
 pub(crate) const OPAQUE_OUTPUT: &str =
     "const ALPHA_OUTPUT: bool = false;\nfn scene_alpha(uv: vec2f) -> f32 { return 1.0; }";
@@ -209,6 +210,7 @@ pub struct Finish<W> {
     inputs: FinishInputs,
     layout: wgpu::BindGroupLayout,
     params: TrackedBuffer,
+    grain: GpuTexture,
     exposure: Option<ExposureBuffer>,
     format: wgpu::TextureFormat,
     pipeline: RenderPipeline,
@@ -228,6 +230,7 @@ impl<W: 'static> Finish<W> {
             common::texture_entry(0, FRAGMENT),
             common::texture_entry(1, FRAGMENT),
             common::uniform_entry(2, FRAGMENT),
+            common::texture_entry(GRAIN_BINDING, FRAGMENT),
         ];
         if exposure.is_some() {
             entries.push(shader::storage_entry(3, FRAGMENT, true));
@@ -259,6 +262,7 @@ impl<W: 'static> Finish<W> {
             inputs,
             layout,
             params: common::uniform::<Params>(gpu, "finish.params"),
+            grain: grain::lattice(gpu),
             exposure: exposure.cloned(),
             format,
             pipeline,
@@ -331,6 +335,7 @@ impl<W: 'static> Pass<W> for Finish<W> {
                 (0, Bind::View(scene)),
                 (1, Bind::View(glow.unwrap_or(scene))),
                 (2, Bind::Buffer(&self.params)),
+                (GRAIN_BINDING, Bind::View(&self.grain.view)),
             ];
             if let Some(exposure) = &self.exposure {
                 resources.push((3, Bind::Buffer(exposure.buffer())));
