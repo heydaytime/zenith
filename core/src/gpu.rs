@@ -143,6 +143,15 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
+        Ok(Self::of(instance, adapter, device, queue))
+    }
+
+    pub fn of(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
         let fault = Arc::new(Mutex::new(None));
         install_fault_handlers(&device, &fault);
         let features = device.features();
@@ -151,7 +160,7 @@ impl Gpu {
         let globals_layout = globals_layout(&device);
         let samplers = Samplers::new(&device);
         let info = adapter.get_info();
-        Ok(Self {
+        Self {
             memoryless: info.transient_saves_memory == Some(true),
             info,
             limits: device.limits(),
@@ -167,7 +176,7 @@ impl Gpu {
             memory: MemoryTracker::default(),
             fault,
             compiling: Arc::default(),
-        })
+        }
     }
 
     pub fn info(&self) -> &wgpu::AdapterInfo {

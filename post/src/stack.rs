@@ -104,6 +104,7 @@ fn add_sharpen<W: 'static>(
 #[derive(Debug)]
 pub struct PostStack<W> {
     color: TargetId,
+    resolution: Resolution,
     depth: Option<TargetId>,
     velocity: Option<Velocity>,
     normals: Option<TargetId>,
@@ -135,6 +136,7 @@ impl<W: 'static> PostStack<W> {
     pub fn new(color: TargetId, finish: Getter<W, FinishSettings>) -> Self {
         Self {
             color,
+            resolution: Resolution::Render,
             depth: None,
             velocity: None,
             normals: None,
@@ -154,6 +156,14 @@ impl<W: 'static> PostStack<W> {
     pub fn alpha(self) -> Self {
         Self {
             alpha: true,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn upscaled(self) -> Self {
+        Self {
+            resolution: Resolution::Output,
             ..self
         }
     }
@@ -292,7 +302,7 @@ impl<W: 'static> PostStack<W> {
         } else {
             FinishAlpha::Opaque
         };
-        let mut resolution = Resolution::Render;
+        let mut resolution = self.resolution;
         let ao = match self.ao {
             Some(effect) => {
                 let inputs = AoInputs {

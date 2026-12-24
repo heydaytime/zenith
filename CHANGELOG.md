@@ -14,6 +14,9 @@
 - What moves with a turning camera stays sharp. A velocity of exactly zero used to be read as no velocity at all, so
   anti-aliasing and motion blur smeared whatever kept pace with the view. Motion blur of a turning camera costs a little
   over half as much.
+- The post stack takes a picture that is already upscaled. Call `PostStack::upscaled()`, and depth of field, motion blur and
+  sharpening work at the output's resolution.
+- Draw with a device you opened yourself. `Gpu::of` wraps it with the features you asked for, and `Headless::of` draws with it.
 - `zenith-fidelity` measures how close anti-aliasing and upscaling come to a supersampled picture.
 - Your own crate can bring its scene to the browser and command line. `zenith_scenes::add` names it, `tools/build.ts --manifest`
   builds it for a page and `zenith_shot::main` photographs it.

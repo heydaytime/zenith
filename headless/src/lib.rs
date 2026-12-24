@@ -96,6 +96,10 @@ impl Offscreen {
     pub fn size(&self) -> UVec2 {
         self.size
     }
+
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
 }
 
 pub fn default_asset_root() -> PathBuf {
@@ -121,14 +125,18 @@ impl Headless {
 
     pub fn with_asset_root(root: PathBuf) -> Result<Self, HeadlessError> {
         let gpu = pollster::block_on(Gpu::request(Gpu::native_instance(), None))?;
+        Ok(Self::of(gpu, root))
+    }
+
+    pub fn of(gpu: Gpu, root: PathBuf) -> Self {
         let assets = AssetServer::new(&gpu, Box::new(FileAssets::new(root)));
-        Ok(Self {
+        Self {
             gpu,
             assets,
             stats: FrameStats::default(),
             clock: FrameClock::default(),
             input: InputState::default(),
-        })
+        }
     }
 
     pub fn gpu(&self) -> &Gpu {
