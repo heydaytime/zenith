@@ -50,6 +50,9 @@ impl Drop for Animation {
         if let Some(handle) = self.handle.take() {
             let _cancelled = self.window.cancel_animation_frame(handle);
         }
+        if let Ok(runtime) = self.runtime.try_borrow() {
+            runtime.gpu.device.destroy();
+        }
     }
 }
 

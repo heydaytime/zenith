@@ -2,6 +2,8 @@
 
 ## Next
 
+- `free()` gives a scene's GPU memory back at once. A page that opened scenes one after another used to hold every one of them
+  until the browser collected it.
 - The paper scene has a lamp you can move. `lamp` lights its sheets from a point, and a surface map gives a sheet relief and shine.
   The scene now holds 256 layers. A row of `sheets` has two more numbers: how far it lights itself and how much of its surface shows.
   A sheet can also blend as an overlay.
