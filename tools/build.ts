@@ -187,7 +187,7 @@ async function checkPages(outDir: string, pkg: string): Promise<void> {
       compilerOptions: { paths: { "zenith-web": [join(pkg, "zenith.d.ts")] } },
     }),
   );
-  await run([join(zenith, "node_modules/.bin/tsc"), "-p", config], zenith);
+  await run([join(zenith, "node_modules/.bin/tsrs"), "-p", config], zenith);
   await rm(config);
 }
 

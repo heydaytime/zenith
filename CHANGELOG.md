@@ -2,6 +2,8 @@
 
 ## Next
 
+- Your pages' types are checked in about half the time. `tools/build.ts` and
+  `bun run typecheck` use `tsrs` in place of `tsc`.
 - `free()` gives a scene's GPU memory back at once. A page that opened scenes one after another used to hold every one of them
   until the browser collected it.
 - The paper scene has a lamp you can move. `lamp` lights its sheets from a point, and a surface map gives a sheet relief and shine.
