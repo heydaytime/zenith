@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use zenith_core::assets::ImageMime;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
@@ -38,26 +36,16 @@ fn decode_jpeg(bytes: &[u8]) -> Result<RgbaImage, String> {
 }
 
 fn decode_webp(bytes: &[u8]) -> Result<RgbaImage, String> {
-    let mut decoder =
-        image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
-    let (width, height) = decoder.dimensions();
-    let size = decoder
-        .output_buffer_size()
-        .ok_or_else(|| "the WebP is too large to decode".to_owned())?;
-    let mut buffer = vec![0; size];
-    decoder
-        .read_image(&mut buffer)
+    let decoder = webpx::Decoder::new(bytes).map_err(|error| error.to_string())?;
+    let (width, height) = (decoder.info().width, decoder.info().height);
+    webpx::Limits::default()
+        .check_still_image(width, height)
         .map_err(|error| error.to_string())?;
-    let pixels = if decoder.has_alpha() {
-        buffer
-    } else {
-        buffer
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|[r, g, b]| [*r, *g, *b, 255])
-            .collect()
-    };
+    let stride = width * 4;
+    let mut pixels = vec![0; (stride * height) as usize];
+    decoder
+        .decode_rgba_into(&mut pixels, stride)
+        .map_err(|error| error.to_string())?;
     Ok(RgbaImage {
         width,
         height,

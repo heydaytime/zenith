@@ -2,6 +2,7 @@
 
 ## Next
 
+- WebP tiles decode faster on the desktop and on phones. Native builds use a C compiler to build the bundled libwebp.
 - Your pages' types are checked in about half the time. `tools/build.ts` and
   `bun run typecheck` use `tsrs` in place of `tsc`.
 - `free()` gives a scene's GPU memory back at once. A page that opened scenes one after another used to hold every one of them

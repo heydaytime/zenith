@@ -8,10 +8,11 @@ use zenith_core::assets::{
 };
 use zenith_core::texture::memory::MemoryCategory;
 use zenith_core::{Gpu, wgpu};
-use zenith_headless::Headless;
+use zenith_headless::{Headless, decode_image};
 
 const WIDTH: u32 = 5;
 const HEIGHT: u32 = 3;
+const PROBE_WEBP: &[u8] = include_bytes!("../../atlas/src/probe.webp");
 
 fn probe_pixels() -> Vec<u8> {
     (0..WIDTH * HEIGHT)
@@ -39,15 +40,28 @@ fn probe_png() -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
-fn probe_webp() -> Result<Vec<u8>, Box<dyn Error>> {
-    let mut bytes = Vec::new();
-    image_webp::WebPEncoder::new(&mut bytes).encode(
-        &probe_pixels(),
-        WIDTH,
-        HEIGHT,
-        image_webp::ColorType::Rgba8,
-    )?;
-    Ok(bytes)
+#[test]
+fn webp_preserves_straight_alpha_and_hidden_color() -> Result<(), Box<dyn Error>> {
+    let image = decode_image(PROBE_WEBP, ImageMime::Webp)?;
+    assert_eq!((image.width, image.height), (WIDTH, HEIGHT));
+    assert_eq!(image.pixels, probe_pixels());
+    Ok(())
+}
+
+#[test]
+fn webp_expands_opaque_pixels_to_rgba() -> Result<(), Box<dyn Error>> {
+    let bytes = webpx::Encoder::new_rgb(&[10, 20, 30, 40, 50, 60], 1, 2)
+        .lossless(true)
+        .encode(webpx::Unstoppable)?;
+    let image = decode_image(&bytes, ImageMime::Webp)?;
+    assert_eq!((image.width, image.height), (1, 2));
+    assert_eq!(image.pixels, [10, 20, 30, 255, 40, 50, 60, 255]);
+    Ok(())
+}
+
+#[test]
+fn webp_rejects_a_truncated_image() {
+    assert!(decode_image(&PROBE_WEBP[..PROBE_WEBP.len() / 2], ImageMime::Webp).is_err());
 }
 
 fn read_layer(
@@ -203,7 +217,7 @@ fn encoded_bytes_arrive_unmodified_in_data_and_colour_textures() -> Result<(), B
     let expected = probe_pixels();
     for (label, bytes, mime) in [
         ("probe.png", probe_png()?, "image/png"),
-        ("probe.webp", probe_webp()?, "image/webp"),
+        ("probe.webp", PROBE_WEBP.to_vec(), "image/webp"),
     ] {
         for options in [
             TextureOptions {
@@ -256,7 +270,7 @@ fn images_load_into_a_layer_of_a_caller_array_at_an_origin() -> Result<(), Box<d
     let loaded = assets.load_layer(LayerRequest {
         source: ImageSource::Bytes {
             label: "probe.webp".to_owned(),
-            bytes: probe_webp()?,
+            bytes: PROBE_WEBP.to_vec(),
             mime: ImageMime::Webp,
         },
         texture: &array,
@@ -309,10 +323,12 @@ fn releasing_a_scope_frees_what_was_loaded_before_it() -> Result<(), Box<dyn Err
         headless
             .assets()
             .load_texture_bytes("probe.png", probe_png()?, "image/png", options);
-    let in_flight =
-        headless
-            .assets()
-            .load_texture_bytes("probe.webp", probe_webp()?, "image/webp", options);
+    let in_flight = headless.assets().load_texture_bytes(
+        "probe.webp",
+        PROBE_WEBP.to_vec(),
+        "image/webp",
+        options,
+    );
     headless.assets().block_until_ready(&gpu)?;
     let waiting =
         headless
@@ -407,7 +423,7 @@ fn a_completion_for_a_released_slot_never_lands_in_its_successor() -> Result<(),
     assets.release_texture(missing);
     let decoding = assets.load_texture_bytes(
         "probe.webp",
-        probe_webp()?,
+        PROBE_WEBP.to_vec(),
         "image/webp",
         TextureOptions::COLOR,
     );

@@ -26,5 +26,7 @@ fn raindrops_cross_the_pool_and_bend_its_light() -> Result<(), Box<dyn Error>> {
 
 Time moves by the same step on every frame, so a render does not depend on how fast the machine is.
 
+`FileAssets` decodes WebP images on its workers. The bundled libwebp initializes its decoder tables under a lock. It writes directly into the RGBA buffer that goes to the GPU.
+
 `assert_golden` compares a picture with the one on disk; [Testing](../docs/testing.md#reference-pictures) explains it. `compare`
 answers with the numbers alone.

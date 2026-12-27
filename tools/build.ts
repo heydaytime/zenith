@@ -259,7 +259,11 @@ async function build(options: Options): Promise<number> {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
   await run(cargo, zenith, {
     CARGO_PROFILE_WEB_OPT_LEVEL: options.optLevel,
-    RUSTFLAGS: [process.env.RUSTFLAGS, `--remap-path-prefix=${cargoHome}=/cargo`].filter(Boolean).join(" "),
+    RUSTFLAGS: [
+      process.env.RUSTFLAGS,
+      `--remap-path-prefix=${resolve(zenith, "..")}=/src`,
+      `--remap-path-prefix=${cargoHome}=/cargo`,
+    ].filter(Boolean).join(" "),
   });
 
   const pkg = join(options.outDir, "pkg");

@@ -7,7 +7,7 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
-image-webp.workspace = true
+webpx.workspace = true
 png.workspace = true
 pollster.workspace = true
 thiserror.workspace = true

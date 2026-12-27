@@ -6,7 +6,7 @@ Zenith opens in a window, in a browser tab, or as a picture on disk. All three r
 
 | For | Install |
 | --- | --- |
-| A window and pictures | [Rust](https://rustup.rs). It fetches the version in `rust-toolchain.toml` by itself |
+| A window and pictures | [Rust](https://rustup.rs) and a C compiler for the bundled libwebp. Rustup fetches the version in `rust-toolchain.toml` |
 | The browser, the Earth and the map | also [Bun](https://bun.sh) 1.4 or newer |
 
 - **macOS:** nothing more. It draws with Metal.
