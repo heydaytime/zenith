@@ -2,6 +2,10 @@
 
 ## Next
 
+- Reflections on polished surfaces agree more closely across GPUs.
+  The Forge floor keeps finer slopes. For a shader of your own, use `linear_clamp` and `linear_repeat` for
+  explicit mip levels and `anisotropic_clamp` for textures viewed at an angle.
+- The Lab keeps its ambient light on Vulkan with occlusion off.
 - WebP tiles decode faster on the desktop and on phones. Native builds use a C compiler to build the bundled libwebp.
 - Your pages' types are checked in about half the time. `tools/build.ts` and
   `bun run typecheck` use `tsrs` in place of `tsc`.

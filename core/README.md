@@ -38,7 +38,9 @@ A pass has four methods:
 
 There are three kinds. For `PassKind::Raster` the graph opens the render pass, for `PassKind::Compute` the compute pass, and
 in `PassKind::Encoder` the pass opens its own through `EncoderRecorder`. Bind group 0 is always
-`globals::FrameGlobals`: the camera, the time, the size and three samplers.
+`globals::FrameGlobals`: the camera, the time, the size and four samplers. For an explicit mip level use `linear_clamp` or `linear_repeat`.
+Use `anisotropic_clamp` for sloping surfaces with an implicit footprint or explicit gradients, and `nearest_clamp`
+for the closest texel.
 
 The plan:
 

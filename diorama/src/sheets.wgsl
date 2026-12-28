@@ -96,7 +96,7 @@ fn window_cover(sheet: Sheet, inside: vec2f) -> f32 {
 
 fn mask_cover(sheet: Sheet, inside: vec2f) -> f32 {
     let size = max(sheet.mask.zw, vec2f(0.0001));
-    let cover = textureSample(mask, linear_clamp, (inside - sheet.mask.xy) / size).a;
+    let cover = textureSample(mask, anisotropic_clamp, (inside - sheet.mask.xy) / size).a;
     return select(1.0, cover, sheet.mask.z > 0.0);
 }
 
@@ -107,7 +107,7 @@ fn vogel(tap: i32, taps: i32, start: f32) -> vec2f {
 
 fn torchlight(paint: vec4f, sheet: Sheet, uv: vec2f, there: vec2f, across: vec2f, down: vec2f) -> vec4f {
     let bare = paint.rgb / max(paint.a, 0.0001);
-    let seen = textureSampleGrad(surface, linear_clamp, uv, across, down);
+    let seen = textureSampleGrad(surface, anisotropic_clamp, uv, across, down);
     let shaped = seen.a * sheet.light.y;
     let lean = select(vec2f(0.0), (seen.rg / max(seen.a, 0.0001) * 2.0 - 1.0) * vec2f(shaped, -shaped), shaped > 0.0);
     let rough = select(1.0, seen.b / max(seen.a, 0.0001), shaped > 0.0);
@@ -136,7 +136,7 @@ fn fs_sheet(in: SheetOut) -> @location(0) vec4f {
     let soft = sheet.lifts.w + stage.lens.w * abs(sheet.at.z - IN_FOCUS);
     let reach = soft / (sheet.picture.zw * scale);
     let radius = soft * max(texels.x, texels.y);
-    var paint = textureSampleGrad(picture, linear_clamp, uv, across, down);
+    var paint = textureSampleGrad(picture, anisotropic_clamp, uv, across, down);
     if (radius > 0.75) {
         let level = max(log2(radius * 1.8 / sqrt(f32(BLUR_TAPS))), 0.0);
         paint = vec4f(0.0);

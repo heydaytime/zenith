@@ -15,6 +15,7 @@ bun run docs
 ```
 
 The tests draw on your graphics card. They need the pictures that `bun tools/bootstrap.ts` fetches.
+Cargo runs one test at a time here. Concurrent Vulkan devices can stall a driver during scene setup.
 
 ## Reference pictures
 
@@ -45,7 +46,7 @@ ZENITH_BLESS=1 cargo test --release -p zenith-pottery
 ```
 
 Two graphics cards never agree on every pixel, so a comparison allows a small error: a mean of 1.5 levels out of 255, and one
-pixel in a hundred that differs by more than 16. The references are drawn on Apple hardware.
+pixel in a hundred that differs by more than 16. Metal and Vulkan use the same references.
 
 ## Shaders
 
@@ -115,7 +116,8 @@ bun tools/serve.ts --port 4310
 | `/stage.html` | The planet drawn over a page |
 
 `bun tools/browse.ts --page 'bench.html?auto=1&name=mine' --wait mine.json` opens a page in Chrome, waits for the report it
-sends back and closes the browser. Reports land in `reports/`.
+sends back and closes the browser. Reports land in `reports/`. On Linux the command uses `google-chrome`
+with Vulkan. Supply a display, for example with `xvfb-run -a` on a machine without a screen.
 
 ## Compare two pictures
 

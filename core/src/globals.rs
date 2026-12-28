@@ -8,12 +8,13 @@ pub const GLOBALS_GROUP: u32 = 0;
 pub struct Samplers {
     pub linear_clamp: wgpu::Sampler,
     pub linear_repeat: wgpu::Sampler,
+    pub anisotropic_clamp: wgpu::Sampler,
     pub nearest_clamp: wgpu::Sampler,
 }
 
 impl Samplers {
     pub fn new(device: &wgpu::Device) -> Self {
-        let linear = |label, address_mode| {
+        let linear = |label, address_mode, anisotropy_clamp| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
                 address_mode_u: address_mode,
@@ -22,13 +23,18 @@ impl Samplers {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: 8,
+                anisotropy_clamp,
                 ..Default::default()
             })
         };
         Self {
-            linear_clamp: linear("zenith.linear_clamp", wgpu::AddressMode::ClampToEdge),
-            linear_repeat: linear("zenith.linear_repeat", wgpu::AddressMode::Repeat),
+            linear_clamp: linear("zenith.linear_clamp", wgpu::AddressMode::ClampToEdge, 1),
+            linear_repeat: linear("zenith.linear_repeat", wgpu::AddressMode::Repeat, 1),
+            anisotropic_clamp: linear(
+                "zenith.anisotropic_clamp",
+                wgpu::AddressMode::ClampToEdge,
+                8,
+            ),
             nearest_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("zenith.nearest_clamp"),
                 ..Default::default()
@@ -64,6 +70,7 @@ pub fn globals_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             sampler(1),
             sampler(2),
             sampler(3),
+            sampler(4),
         ],
     })
 }
@@ -96,6 +103,10 @@ impl FrameGlobals {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&gpu.samplers.nearest_clamp),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&gpu.samplers.anisotropic_clamp),
                 },
             ],
         });

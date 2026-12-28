@@ -63,7 +63,7 @@ struct Bake {
 const FORMATS: [wgpu::TextureFormat; 3] = [
     wgpu::TextureFormat::Rgba8UnormSrgb,
     wgpu::TextureFormat::Rgba8Unorm,
-    wgpu::TextureFormat::Rgba8Unorm,
+    wgpu::TextureFormat::Rgba16Float,
 ];
 
 impl FloorTextures {

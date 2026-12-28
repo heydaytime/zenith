@@ -299,7 +299,8 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4f {
 }
 
 fn ambient_at(position: vec4f) -> f32 {
-    return textureLoad(screen_ao, vec2i(position.xy), 0).r;
+    let last = vec2i(textureDimensions(screen_ao)) - 1;
+    return textureLoad(screen_ao, min(vec2i(position.xy), last), 0).r;
 }
 
 @fragment

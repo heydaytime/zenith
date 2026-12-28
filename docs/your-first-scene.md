@@ -41,7 +41,7 @@ let module = shader::module(
 
 | Piece | Gives a shader |
 | --- | --- |
-| `GLOBALS` | `frame`: the camera, the time and the size of the picture, and three samplers |
+| `GLOBALS` | `frame`: the camera, the time and the size of the picture, and four samplers |
 | `FULLSCREEN` | One triangle that covers the screen, and `FullscreenOut` |
 | `MATH` | Constants, random numbers, noise |
 | `COLOR` | Conversions between colour spaces |

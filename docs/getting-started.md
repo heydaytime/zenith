@@ -50,7 +50,8 @@ pictures of the Earth. Each file is checked against a SHA-256. It is safe to run
 or wrong.
 
 `bun tools/bootstrap.ts --tools` skips the pictures. Every scene except the Earth, the map and the `forge` stress test
-works without them.
+works without them. For just the native planet, use `bun tools/bootstrap.ts --planet`. With an existing
+tile pyramid, add `--tiles DIR` to use it in place.
 
 Then fly around the planet:
 

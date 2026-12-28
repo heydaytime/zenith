@@ -2,7 +2,8 @@ import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const zenith = resolve(import.meta.dir, "..");
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const LINUX = process.platform === "linux";
+const CHROME = LINUX ? "google-chrome" : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const POLL_MS = 500;
 const USAGE =
   "usage: bun tools/browse.ts --page 'bench.html?auto=1&name=x' --wait REPORT_FILE [--browser chrome|safari] [--port 4316] [--timeout SECONDS] [--size 1920x1080] [--chrome-flag FLAG]...";
@@ -87,7 +88,9 @@ async function main(): Promise<void> {
     const child = Bun.spawn(
       [
         CHROME,
-        "--headless=new",
+        ...(LINUX ? ["--enable-gpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--disable-software-rasterizer"] : ["--headless=new"]),
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+        "--disable-background-networking",
         "--no-first-run",
         "--no-default-browser-check",
         `--user-data-dir=${profile}`,

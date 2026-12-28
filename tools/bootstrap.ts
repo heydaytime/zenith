@@ -10,9 +10,10 @@ const WASM_TARGET = "wasm32-unknown-unknown";
 const EXE = process.platform === "win32" ? ".exe" : "";
 const HOST = `${process.platform}-${process.arch}`;
 
-const USAGE = `usage: bun tools/bootstrap.ts [--tools] [--tiles DIR] [--from DIR|URL] [--bake]
+const USAGE = `usage: bun tools/bootstrap.ts [--tools | --planet] [--tiles DIR] [--from DIR|URL] [--bake]
 Prepares everything git ignores. Safe to rerun: it checks what is there and fetches only what is missing.
   --tools       only the WebAssembly tools, for scenes that need no assets (pool, pottery, nebula, lab, magazine, library, diorama)
+  --planet      only the maps and tiles for the native planet
   --tiles DIR   link an Earth tile pyramid already on this machine instead of downloading one
   --from WHERE  fetch the asset packs from a folder or another URL
   --bake        rebuild the Earth maps and compressed pages from their public sources (macOS)`;
@@ -68,17 +69,19 @@ const FILES: ReadonlyArray<{ path: string; url: string; sha256: string }> = [
   },
 ];
 
-type Options = { toolsOnly: boolean; tiles: string | null; from: string | null; bake: boolean };
+type Options = { toolsOnly: boolean; planet: boolean; tiles: string | null; from: string | null; bake: boolean };
 
 type Step = { name: string; problem: () => Promise<string | null>; prepare: () => Promise<void> };
 
 function parse(argv: string[]): Options {
-  const options: Options = { toolsOnly: false, tiles: null, from: null, bake: false };
+  const options: Options = { toolsOnly: false, planet: false, tiles: null, from: null, bake: false };
   const rest = [...argv];
   while (rest.length > 0) {
     const flag = rest.shift();
     if (flag === "--tools") {
       options.toolsOnly = true;
+    } else if (flag === "--planet") {
+      options.planet = true;
     } else if (flag === "--bake") {
       options.bake = true;
     } else if (flag === "--tiles" || flag === "--from") {
@@ -94,6 +97,9 @@ function parse(argv: string[]): Options {
     } else {
       throw new AssetsError(`unknown flag ${flag}\n${USAGE}`);
     }
+  }
+  if (options.planet && (options.toolsOnly || options.bake)) {
+    throw new AssetsError(`--planet cannot be combined with --tools or --bake\n${USAGE}`);
   }
   return options;
 }
@@ -273,8 +279,12 @@ function bakeSteps(): Step[] {
 
 async function assetSteps(options: Options): Promise<Step[]> {
   const packs = await readPacks();
+  const tiles = options.tiles === null ? packStep("earth-tiles", packs, options.from) : linkStep(options.tiles);
+  if (options.planet) {
+    return [tiles, packStep("earth", packs, options.from)];
+  }
   return [
-    options.tiles === null ? packStep("earth-tiles", packs, options.from) : linkStep(options.tiles),
+    tiles,
     ...(options.bake ? bakeSteps() : [packStep("earth", packs, options.from), packStep("earth-ktx2", packs, options.from)]),
     ...FILES.map((file): Step => {
       const path = join(CACHE, file.path);
@@ -309,7 +319,7 @@ async function main(): Promise<void> {
   if (locked !== WASM_BINDGEN.version) {
     throw new AssetsError(`Cargo.lock pins wasm-bindgen ${locked}, tools/bootstrap.ts ${WASM_BINDGEN.version}; pin the release Cargo.lock names`);
   }
-  const steps = [...toolSteps(), ...(options.toolsOnly ? [] : await assetSteps(options))];
+  const steps = [...(options.planet ? [] : toolSteps()), ...(options.toolsOnly ? [] : await assetSteps(options))];
   if (options.bake) {
     for (const step of steps) {
       await settle(step);
