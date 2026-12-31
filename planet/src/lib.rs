@@ -198,6 +198,10 @@ impl PlanetScene {
         &self.camera
     }
 
+    pub fn camera_mut(&mut self) -> &mut GlobeCamera {
+        &mut self.camera
+    }
+
     pub fn textures_loaded(&self, assets: &zenith_core::assets::AssetServer) -> bool {
         self.textures.loaded(assets)
     }

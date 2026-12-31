@@ -88,6 +88,9 @@ pictures come with `bun tools/bootstrap.ts`.
 The view tilts toward the horizon on its own below about 5,000 km. After three idle seconds the globe drifts
 slowly unless `drift=0`. Altitude stays within 350..60,000 km.
 
+To film a path of your own from Rust, call `scene.camera_mut().jump(pose)` before each frame. It takes a `GlobePose` in
+radians and kilometres. `GlobePose::with_pitch` sets the pitch from straight down. The exposure goes on adapting, as it does in a flight.
+
 ## Commands
 
 Angles are degrees, altitudes kilometres. A malformed or out-of-range argument returns `BadCommand`.
