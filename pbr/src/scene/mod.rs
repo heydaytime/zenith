@@ -1,6 +1,9 @@
 mod environment;
 mod geometry;
+#[cfg(not(target_arch = "wasm32"))]
+mod rays;
 mod resources;
+mod skins;
 
 pub use environment::{
     CUBE_FORMAT, DFG_SIZE, EnvironmentMaps, SH_MIP_SIZE, SOURCE_FORMAT, SPECULAR_MIPS, SourceImage,
@@ -10,7 +13,11 @@ pub use geometry::{
     Batch, BatchId, CAMERA_VIEW, GpuInstance, Instance, MaterialId, MeshId, MeshRecord, VIEWS,
 };
 
+pub use skins::{Influence, JointsId, SkinId};
+
 use zenith_core::assets::AssetServer;
+#[cfg(not(target_arch = "wasm32"))]
+use zenith_core::assets::Fallback;
 use zenith_core::camera::Camera;
 use zenith_core::glam::{Affine3A, UVec2, Vec3};
 use zenith_core::mesh::MeshData;
@@ -22,10 +29,12 @@ use crate::clusters::{CLUSTERS, ClusterDepth, GRID, PointLight, words_for};
 use crate::cull::Frustum;
 use crate::error::PbrError;
 use crate::hdr::HdrImage;
+use crate::lamps::{GpuLamp, Lamp, MAX_LAMPS, fit_texture};
 use crate::layouts::{PbrLayouts, entry};
-use crate::material::{GpuMaterial, MaterialDesc, Variant};
+use crate::material::{GpuMaterial, MaterialDesc, ProgramId, Variant};
 use geometry::{Geometry, GeometryLimits};
 use resources::ShadowResources;
+use skins::Skins;
 
 pub const CASCADE_STRIDE: u64 = 256;
 
@@ -40,6 +49,10 @@ pub struct PbrConfig {
     pub index_capacity: u32,
     pub shadow_map_size: u32,
     pub environment_size: u32,
+    pub max_skinned_vertices: u32,
+    pub max_joints: u32,
+    pub max_program_rows: u32,
+    pub trace: bool,
 }
 
 impl Default for PbrConfig {
@@ -54,6 +67,10 @@ impl Default for PbrConfig {
             index_capacity: 1 << 21,
             shadow_map_size: 2048,
             environment_size: 512,
+            max_skinned_vertices: 0,
+            max_joints: 0,
+            max_program_rows: 0,
+            trace: false,
         }
     }
 }
@@ -94,6 +111,25 @@ impl Default for EnvironmentLighting {
             sky: 1.0,
             rotation: 0.0,
             sky_blur: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tracing {
+    pub sun_radius: f32,
+    pub bounce: bool,
+    pub brightest: f32,
+    pub roughest_mirror: f32,
+}
+
+impl Default for Tracing {
+    fn default() -> Self {
+        Self {
+            sun_radius: 0.004_65,
+            bounce: true,
+            brightest: 16.0,
+            roughest_mirror: 0.6,
         }
     }
 }
@@ -144,6 +180,7 @@ pub(crate) struct ShadingUniform {
     grid: [u32; 4],
     counts: [u32; 4],
     atmosphere: [f32; 4],
+    trace: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -152,6 +189,35 @@ pub(crate) struct MaterialSlot {
     sampler: wgpu::Sampler,
     pub(crate) variant: Variant,
     pub(crate) group: Option<wgpu::BindGroup>,
+    row: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct MaterialLook {
+    pub program: usize,
+    pub coated: bool,
+    pub variant: Variant,
+}
+
+impl MaterialLook {
+    fn order(self) -> u32 {
+        let finish = 2 * self.program + usize::from(self.coated);
+        (finish * Variant::ALL.len() + self.variant.index()) as u32
+    }
+}
+
+impl MaterialSlot {
+    pub(crate) fn look(&self) -> MaterialLook {
+        let program = self
+            .desc
+            .program
+            .map_or(0, |program| program.0 as usize + 1);
+        MaterialLook {
+            program,
+            coated: program > 0 || self.desc.coat > 0.0,
+            variant: self.variant,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -162,11 +228,19 @@ pub struct PbrScene {
     pub shadows: ShadowSettings,
     pub cluster_depth: ClusterDepth,
     pub lights: Vec<PointLight>,
+    pub lamps: Vec<Lamp>,
+    pub tracing: Tracing,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) rays: Option<rays::Rays>,
     config: PbrConfig,
     pub(crate) layouts: PbrLayouts,
     pub(crate) geometry: Geometry,
+    pub(crate) skins: Skins,
     pub(crate) materials: Vec<MaterialSlot>,
     material_buffer: TrackedBuffer,
+    pub(crate) programs: Vec<String>,
+    row_buffer: TrackedBuffer,
+    row_cursor: u32,
     assets_revision: Option<u64>,
     pub(crate) maps: EnvironmentMaps,
     pub(crate) light_buffer: TrackedBuffer,
@@ -179,6 +253,8 @@ pub struct PbrScene {
     pub(crate) lighting: LightingBindings,
     pub(crate) lighting_group: wgpu::BindGroup,
     _unoccluded: TrackedTexture,
+    lamp_buffer: TrackedBuffer,
+    _lamp_fit: TrackedTexture,
 }
 
 #[derive(Clone, Debug)]
@@ -193,6 +269,8 @@ pub(crate) struct LightingBindings {
     radiance: wgpu::TextureView,
     dfg: wgpu::TextureView,
     sh: wgpu::Buffer,
+    lamps: wgpu::Buffer,
+    lamp_fit: wgpu::TextureView,
 }
 
 impl LightingBindings {
@@ -211,6 +289,8 @@ impl LightingBindings {
                 entry(7, wgpu::BindingResource::TextureView(&self.dfg)),
                 entry(8, self.sh.as_entire_binding()),
                 entry(9, wgpu::BindingResource::TextureView(occlusion)),
+                entry(10, self.lamps.as_entire_binding()),
+                entry(11, wgpu::BindingResource::TextureView(&self.lamp_fit)),
             ],
         })
     }
@@ -270,6 +350,7 @@ impl PbrWorld for PbrScene {
 impl PbrScene {
     pub fn new(gpu: &Gpu, config: PbrConfig) -> Self {
         let layouts = PbrLayouts::new(gpu);
+        let traced = config.trace && gpu.traces();
         let geometry = Geometry::new(
             gpu,
             GeometryLimits {
@@ -278,12 +359,21 @@ impl PbrScene {
                 instances: config.max_instances,
                 batches: config.max_batches,
                 groups: config.max_groups,
+                skinned: config.max_skinned_vertices,
+                traced,
             },
         );
+        let skins = Skins::new(gpu, config.max_skinned_vertices, config.max_joints);
         let storage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let material_buffer = gpu.buffer(
             "pbr.materials",
             u64::from(config.max_materials.max(1)) * size_of::<GpuMaterial>() as u64,
+            storage,
+            MemoryCategory::Buffers,
+        );
+        let row_buffer = gpu.buffer(
+            "pbr.program_rows",
+            u64::from(config.max_program_rows.max(1)) * size_of::<[f32; 4]>() as u64,
             storage,
             MemoryCategory::Buffers,
         );
@@ -311,8 +401,12 @@ impl PbrScene {
                 entry(2, geometry.group_buffer.as_entire_binding()),
                 entry(3, material_buffer.as_entire_binding()),
                 entry(4, geometry.previous_buffer.as_entire_binding()),
+                entry(5, skins.previous_buffer.as_entire_binding()),
+                entry(6, row_buffer.as_entire_binding()),
             ],
         });
+        let lamp_buffer = gpu.uniform_buffer::<[GpuLamp; MAX_LAMPS]>("pbr.lamps");
+        let lamp_fit = fit_texture(gpu);
         let lighting = LightingBindings {
             layout: layouts.lighting.clone(),
             shading: (*shading_buffer).clone(),
@@ -324,6 +418,8 @@ impl PbrScene {
             radiance: maps.radiance_cube.clone(),
             dfg: maps.dfg_view.clone(),
             sh: (*maps.sh).clone(),
+            lamps: (*lamp_buffer).clone(),
+            lamp_fit: lamp_fit.create_view(&wgpu::TextureViewDescriptor::default()),
         };
         let unoccluded = unoccluded(gpu);
         let lighting_group = lighting.group(
@@ -341,11 +437,19 @@ impl PbrScene {
             shadows,
             cluster_depth: ClusterDepth::default(),
             lights: Vec::with_capacity(config.max_lights as usize),
+            lamps: Vec::with_capacity(MAX_LAMPS),
+            tracing: Tracing::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rays: traced.then(|| rays::Rays::new(gpu, &config)),
             config,
             layouts,
             geometry,
+            skins,
             materials: Vec::with_capacity(config.max_materials as usize),
             material_buffer,
+            programs: Vec::new(),
+            row_buffer,
+            row_cursor: 0,
             assets_revision: None,
             maps,
             light_buffer,
@@ -358,7 +462,19 @@ impl PbrScene {
             lighting,
             lighting_group,
             _unoccluded: unoccluded,
+            lamp_buffer,
+            _lamp_fit: lamp_fit,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn traced(&self) -> bool {
+        self.rays.is_some()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn traced(&self) -> bool {
+        false
     }
 
     pub fn config(&self) -> &PbrConfig {
@@ -367,6 +483,40 @@ impl PbrScene {
 
     pub fn add_mesh(&mut self, gpu: &Gpu, mesh: &MeshData) -> Result<MeshId, PbrError> {
         self.geometry.add_mesh(gpu, mesh)
+    }
+
+    pub fn add_skin(
+        &mut self,
+        gpu: &Gpu,
+        rest: MeshId,
+        mesh: &MeshData,
+        influences: &[Influence],
+    ) -> Result<SkinId, PbrError> {
+        let rest = *self.mesh(rest);
+        self.skins.add(gpu, rest, mesh, influences)
+    }
+
+    pub fn add_joints(&mut self, count: u32) -> Result<JointsId, PbrError> {
+        self.skins.add_joints(count)
+    }
+
+    pub fn add_skinned_mesh(
+        &mut self,
+        gpu: &Gpu,
+        skin: SkinId,
+        joints: JointsId,
+    ) -> Result<MeshId, PbrError> {
+        let mesh = self.geometry.meshes.len() as u32;
+        let record = self.skins.add_mesh(gpu, skin, joints, mesh)?;
+        Ok(self.geometry.adopt(record))
+    }
+
+    pub fn set_joints(
+        &mut self,
+        joints: JointsId,
+        transforms: &[Affine3A],
+    ) -> Result<(), PbrError> {
+        self.skins.set_joints(joints, transforms)
     }
 
     pub fn mesh(&self, mesh: MeshId) -> &MeshRecord {
@@ -381,18 +531,66 @@ impl PbrScene {
             });
         }
         let index = self.materials.len() as u64;
-        gpu.queue.write_buffer(
-            &self.material_buffer,
-            index * size_of::<GpuMaterial>() as u64,
-            bytemuck::bytes_of(&desc.gpu()),
-        );
+        let row = self.row_cursor;
+        let rows = desc.rows.len() as u32;
+        if rows > self.config.max_program_rows - row {
+            return Err(PbrError::TooMany {
+                what: "program rows",
+                max: self.config.max_program_rows,
+            });
+        }
+        self.row_cursor += rows;
+        self.write_material(gpu, index as u32, row, &desc);
         self.materials.push(MaterialSlot {
             sampler: desc.sampling.sampler(&gpu.device),
             variant: Variant::of(&desc),
             desc,
             group: None,
+            row,
         });
         Ok(MaterialId(index as u32))
+    }
+
+    fn write_material(&self, gpu: &Gpu, index: u32, row: u32, desc: &MaterialDesc) {
+        gpu.queue.write_buffer(
+            &self.material_buffer,
+            u64::from(index) * size_of::<GpuMaterial>() as u64,
+            bytemuck::bytes_of(&desc.gpu(row)),
+        );
+        if !desc.rows.is_empty() {
+            gpu.queue.write_buffer(
+                &self.row_buffer,
+                u64::from(row) * size_of::<[f32; 4]>() as u64,
+                bytemuck::cast_slice(&desc.rows),
+            );
+        }
+    }
+
+    pub fn add_program(&mut self, source: impl Into<String>) -> ProgramId {
+        self.programs.push(source.into());
+        ProgramId(self.programs.len() as u32 - 1)
+    }
+
+    pub fn set_material(
+        &mut self,
+        gpu: &Gpu,
+        material: MaterialId,
+        desc: MaterialDesc,
+    ) -> Result<(), PbrError> {
+        let slot = &self.materials[material.0 as usize];
+        if desc.rows.len() != slot.desc.rows.len() {
+            return Err(PbrError::ProgramRows {
+                expected: slot.desc.rows.len() as u32,
+                given: desc.rows.len() as u32,
+            });
+        }
+        self.write_material(gpu, material.0, slot.row, &desc);
+        let slot = &mut self.materials[material.0 as usize];
+        self.geometry.moved |= slot.variant.masked != desc.masked();
+        slot.variant = Variant::of(&desc);
+        slot.desc = desc;
+        slot.group = None;
+        Ok(())
     }
 
     pub fn add_batch(
@@ -405,7 +603,8 @@ impl PbrScene {
         let materials = &self.materials;
         self.geometry
             .add_batch(mesh, material, capacity, shadows, &|id| {
-                materials[id.0 as usize].variant.index() as u32
+                let slot = &materials[id.0 as usize];
+                slot.look().order()
             })
     }
 
@@ -466,6 +665,8 @@ impl PbrScene {
         let revision = assets.revision();
         let stale = self.assets_revision != Some(revision);
         self.assets_revision = Some(revision);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_rays(gpu, assets, stale);
         for slot in &mut self.materials {
             if slot.group.is_some() && !stale {
                 continue;
@@ -488,6 +689,37 @@ impl PbrScene {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_rays(&mut self, gpu: &Gpu, assets: &AssetServer, stale: bool) {
+        let Some(rays) = &mut self.rays else {
+            return;
+        };
+        if rays.group.is_some() && !stale && self.materials.iter().all(|slot| slot.group.is_some())
+        {
+            return;
+        }
+        let blank = &assets.fallback(Fallback::White).view;
+        let maps = self.materials.iter().map(|slot| {
+            let [base_color, _, _, _, emissive] = slot.desc.textures.views(assets);
+            [base_color, emissive]
+        });
+        rays.bind(gpu, &self.geometry, blank, maps);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn place_rays(&mut self, gpu: &Gpu, posed: bool) {
+        let Some(rays) = &mut self.rays else {
+            return;
+        };
+        rays.pose += u64::from(posed);
+        if std::mem::take(&mut self.geometry.moved) {
+            let materials = &self.materials;
+            rays.place(gpu, &self.geometry, |material| {
+                materials[material as usize].variant.masked
+            });
+        }
+    }
+
     pub fn prepare(
         &mut self,
         gpu: &Gpu,
@@ -499,6 +731,12 @@ impl PbrScene {
             return Err(PbrError::TooManyLights {
                 count: self.lights.len(),
                 max: self.config.max_lights,
+            });
+        }
+        if self.lamps.len() > MAX_LAMPS {
+            return Err(PbrError::TooMany {
+                what: "lamps",
+                max: MAX_LAMPS as u32,
             });
         }
         self.maps.advance(gpu, assets)?;
@@ -517,11 +755,24 @@ impl PbrScene {
         for (index, cascade) in self.cascades.iter().enumerate() {
             self.frusta[1 + index] = Frustum::shadow_volume(&cascade.view_proj);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.place_rays(gpu, self.skins.posed);
+        let geometry = &mut self.geometry;
+        self.skins
+            .upload(gpu, |mesh, sphere| geometry.reshape(mesh, sphere));
         self.geometry.cull(&self.frusta);
         self.geometry.upload(gpu);
         if !self.lights.is_empty() {
             gpu.queue
                 .write_buffer(&self.light_buffer, 0, bytemuck::cast_slice(&self.lights));
+        }
+        if !self.lamps.is_empty() {
+            let mut lamps = [GpuLamp::default(); MAX_LAMPS];
+            for (slot, lamp) in lamps.iter_mut().zip(&self.lamps) {
+                *slot = lamp.gpu();
+            }
+            gpu.queue
+                .write_buffer(&self.lamp_buffer, 0, bytemuck::cast_slice(&lamps));
         }
         for (index, cascade) in self.cascades.iter().enumerate() {
             gpu.queue.write_buffer(
@@ -573,8 +824,14 @@ impl PbrScene {
             fog_params: [fog.height_falloff, fog.height, fog.max_opacity, fog.start],
             cluster_depth: [scale, bias, self.cluster_depth.near, self.cluster_depth.far],
             grid: [GRID[0], GRID[1], GRID[2], words_for(self.config.max_lights)],
-            counts: [self.lights.len() as u32, 0, 0, 0],
+            counts: [self.lights.len() as u32, self.lamps.len() as u32, 0, 0],
             atmosphere: [fog.scatter, fog.scatter_power.max(1.0), fog.sky, 0.0],
+            trace: [
+                self.tracing.sun_radius.tan(),
+                self.tracing.brightest,
+                f32::from(u8::from(self.tracing.bounce)),
+                self.tracing.roughest_mirror,
+            ],
         }
     }
 }

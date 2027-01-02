@@ -1,3 +1,4 @@
+mod accumulate;
 mod ao;
 mod bloom;
 mod common;
@@ -15,6 +16,7 @@ mod taa;
 mod tonemap;
 mod upscale;
 
+pub use accumulate::{Accumulate, AccumulateSettings};
 pub use ao::{
     AO_FORMAT, AO_READ, AoComposite, AoInputs, AoOutput, AoSettings, Gtao, HALF_AO_FORMAT, HalfAo,
 };
@@ -92,6 +94,11 @@ mod tests {
             ],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn accumulate_shader_is_valid_wgsl() {
+        check_wgsl("accumulate", &crate::accumulate::PARTS).unwrap();
     }
 
     #[test]

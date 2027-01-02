@@ -22,6 +22,7 @@ members = [
     "stream",
     "tools/bench",
     "tools/fidelity",
+    "tools/rays",
     "view",
     "web",
 ]
@@ -38,7 +39,7 @@ backtrace = "0.3.77"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 dhat = "0.3.3"
 glam = { version = "0.34.3", default-features = false, features = ["std", "bytemuck"] }
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "KHR_materials_emissive_strength"] }
+gltf = { version = "1.4.1", default-features = false, features = ["extensions", "names", "utils", "KHR_materials_emissive_strength"] }
 js-sys = "0.3.107"
 ktx2 = "0.5.0"
 webpx = "0.5.1"

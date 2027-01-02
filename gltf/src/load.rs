@@ -5,25 +5,39 @@ use zenith_core::assets::{
     AssetError, AssetServer, BytesHandle, Fallback, LoadState, TextureHandle, TextureOptions,
 };
 use zenith_core::glam::{Affine3A, Vec3};
-use zenith_pbr::material::TextureSource;
+use zenith_pbr::material::{MaterialDesc, TextureSource};
 use zenith_pbr::pack::Sphere;
-use zenith_pbr::{BatchId, Instance, MaterialId, MeshId, PbrScene};
+use zenith_pbr::{BatchId, Instance, MaterialId, MeshId, PbrScene, SkinId};
 
 use crate::error::GltfError;
 use crate::parse::{
     ImageSource, ModelData, TextureSlot, external_buffers, parse_document, resolve_buffers,
 };
+use crate::pose::{ClipData, NodeData, SkinData};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelDraw {
     pub mesh: MeshId,
     pub material: MaterialId,
+    pub look: Option<usize>,
+    pub node: usize,
+    pub skin: Option<(SkinId, usize)>,
     pub transform: Affine3A,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub name: String,
+    pub desc: MaterialDesc,
+}
+
+#[derive(Clone, Debug)]
 pub struct Model {
     pub path: String,
+    pub looks: Vec<Look>,
+    pub nodes: Vec<NodeData>,
+    pub skins: Vec<SkinData>,
+    pub clips: Vec<ClipData>,
     pub draws: Vec<ModelDraw>,
     pub bounds: Sphere,
     textures: Vec<TextureHandle>,
@@ -77,6 +91,7 @@ impl Model {
     ) -> Result<Self, GltfError> {
         let mut handles: HashMap<(usize, TextureSlot), TextureHandle> = HashMap::new();
         let mut materials = Vec::with_capacity(data.materials.len());
+        let mut looks = Vec::with_capacity(data.materials.len());
         for material in &data.materials {
             let mut desc = material.desc.clone();
             for (slot, image) in TextureSlot::ALL.into_iter().zip(material.images) {
@@ -100,6 +115,10 @@ impl Model {
                     TextureSlot::Emissive => desc.textures.emissive = source,
                 }
             }
+            looks.push(Look {
+                name: material.name.clone(),
+                desc: desc.clone(),
+            });
             materials.push(scene.add_material(gpu, desc)?);
         }
         let mut default_material = None;
@@ -116,16 +135,24 @@ impl Model {
                 default_material = Some(material);
                 material
             };
-            meshes.push((mesh, material));
+            let skin = if primitive.influences.is_empty() {
+                None
+            } else {
+                Some(scene.add_skin(gpu, mesh, &primitive.mesh, &primitive.influences)?)
+            };
+            meshes.push((mesh, material, primitive.material, skin));
         }
         let draws: Vec<ModelDraw> = data
             .draws
             .iter()
             .map(|draw| {
-                let (mesh, material) = meshes[draw.primitive];
+                let (mesh, material, look, skin) = meshes[draw.primitive];
                 ModelDraw {
                     mesh,
                     material,
+                    look,
+                    node: draw.node,
+                    skin: skin.zip(draw.skin),
                     transform: draw.transform,
                 }
             })
@@ -137,6 +164,10 @@ impl Model {
         );
         Ok(Self {
             path: data.path,
+            looks,
+            nodes: data.nodes,
+            skins: data.skins,
+            clips: data.clips,
             draws,
             bounds,
             textures: handles.into_values().collect(),

@@ -79,9 +79,11 @@ impl PbrLayouts {
                 &[
                     shader::storage_entry(0, both, true),
                     shader::storage_entry(1, vertex, true),
-                    shader::storage_entry(2, vertex, true),
+                    shader::storage_entry(2, both, true),
                     shader::storage_entry(3, both, true),
                     shader::storage_entry(4, vertex, true),
+                    shader::storage_entry(5, vertex, true),
+                    shader::storage_entry(6, both, true),
                 ],
             ),
             material: layout(
@@ -115,6 +117,8 @@ impl PbrLayouts {
                     texture_entry(7, fragment, float, flat),
                     shader::storage_entry(8, fragment, true),
                     texture_entry(9, fragment, float, flat),
+                    shader::uniform_entry(10, fragment),
+                    texture_entry(11, fragment, float, flat),
                 ],
             ),
             cascade: layout(gpu, "pbr.cascade", &[shader::uniform_entry(0, vertex)]),

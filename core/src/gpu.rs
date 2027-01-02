@@ -12,17 +12,19 @@ pub enum OptionalFeature {
     TextureCompressionEtc2,
     Rg11b10UfloatRenderable,
     Float32Filterable,
+    Float32Blendable,
     IndirectFirstInstance,
 }
 
 impl OptionalFeature {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::TimestampQuery,
         Self::TextureCompressionBc,
         Self::TextureCompressionAstc,
         Self::TextureCompressionEtc2,
         Self::Rg11b10UfloatRenderable,
         Self::Float32Filterable,
+        Self::Float32Blendable,
         Self::IndirectFirstInstance,
     ];
 
@@ -34,6 +36,7 @@ impl OptionalFeature {
             Self::TextureCompressionEtc2 => wgpu::Features::TEXTURE_COMPRESSION_ETC2,
             Self::Rg11b10UfloatRenderable => wgpu::Features::RG11B10UFLOAT_RENDERABLE,
             Self::Float32Filterable => wgpu::Features::FLOAT32_FILTERABLE,
+            Self::Float32Blendable => wgpu::Features::FLOAT32_BLENDABLE,
             Self::IndirectFirstInstance => wgpu::Features::INDIRECT_FIRST_INSTANCE,
         }
     }
@@ -46,10 +49,16 @@ impl OptionalFeature {
             Self::TextureCompressionEtc2 => "texture-compression-etc2",
             Self::Rg11b10UfloatRenderable => "rg11b10ufloat-renderable",
             Self::Float32Filterable => "float32-filterable",
+            Self::Float32Blendable => "float32-blendable",
             Self::IndirectFirstInstance => "indirect-first-instance",
         }
     }
 }
+
+pub const RAY_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY
+    .union(wgpu::Features::TEXTURE_BINDING_ARRAY)
+    .union(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
+    .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum GpuFault {
@@ -67,6 +76,8 @@ pub enum GpuError {
     Adapter(#[from] wgpu::RequestAdapterError),
     #[error("GPU device request failed: {0}")]
     Device(#[from] wgpu::RequestDeviceError),
+    #[error("{name} cannot trace rays in hardware")]
+    NoRays { name: String },
 }
 
 #[derive(Clone, Debug)]
@@ -128,9 +139,49 @@ impl Gpu {
                 apply_limit_buckets: false,
             })
             .await?;
+        Self::open(
+            instance,
+            adapter,
+            wgpu::Features::empty(),
+            wgpu::ExperimentalFeatures::disabled(),
+        )
+        .await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn request_traced(
+        instance: wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+        experimental: wgpu::ExperimentalFeatures,
+    ) -> Result<Self, GpuError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface,
+                apply_limit_buckets: false,
+            })
+            .await?;
+        if !adapter.features().contains(RAY_FEATURES) {
+            return Err(GpuError::NoRays {
+                name: adapter.get_info().name,
+            });
+        }
+        Self::open(instance, adapter, RAY_FEATURES, experimental).await
+    }
+
+    async fn open(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        mut requested: wgpu::Features,
+        experimental_features: wgpu::ExperimentalFeatures,
+    ) -> Result<Self, GpuError> {
         let offered = adapter.features();
-        let mut requested = wgpu::Features::empty();
+        let averaged = requested.contains(RAY_FEATURES);
         for feature in OptionalFeature::ALL {
+            if averaged && feature == OptionalFeature::Rg11b10UfloatRenderable {
+                continue;
+            }
             if offered.contains(feature.wgpu()) {
                 requested |= feature.wgpu();
             }
@@ -140,6 +191,7 @@ impl Gpu {
                 label: Some("zenith"),
                 required_features: requested,
                 required_limits: adapter.limits(),
+                experimental_features,
                 ..Default::default()
             })
             .await?;
@@ -200,6 +252,10 @@ impl Gpu {
 
     pub fn has(&self, feature: OptionalFeature) -> bool {
         self.features.contains(feature.wgpu())
+    }
+
+    pub fn traces(&self) -> bool {
+        self.features.contains(RAY_FEATURES)
     }
 
     pub fn granted(&self) -> impl Iterator<Item = OptionalFeature> + '_ {

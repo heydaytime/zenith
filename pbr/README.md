@@ -54,12 +54,50 @@ numbers for the matte ones.
 | Part | How |
 | --- | --- |
 | Materials | `MaterialDesc`: colour, metalness, roughness, glow, with a texture for each. Cut-out and two-sided surfaces |
+| Programs | `PbrScene::add_program` takes WGSL that changes a surface before it is lit: its colour, normal, roughness or glow |
+| Coat | A clear layer over any material, with a roughness of its own |
+| Opacity | `AlphaMode::Dithered` covers a share of the pixels. Averaged over frames it reads as see-through, in any order |
+| Skins | Posed on the graphics card: `add_skin`, `add_joints`, `add_skinned_mesh`, then `set_joints` on each frame |
 | Copies | One draw for a batch. Each copy has its own place, colour, metalness and roughness. 32,768 by default |
 | Sun | Four shadow maps, each covering more ground than the last and moving in whole pixels, so shadows do not crawl. Edges soften with `ShadowSettings::softness` |
 | Point lights | The view is cut into 16 × 9 × 24 cells and each keeps a list of the lights that reach it. A pixel reads only its own cell. 1,024 by default |
+| Lamps | Up to 32 rectangles, discs and spots in `PbrScene::lamps`. A glossy surface shows the shape of each |
 | Occlusion | From [`post`](../post/README.md), applied to the light from around, where it belongs |
 | Reflections | Traced on screen at half resolution and blended over the environment's |
 | Fog | Thicker near the ground, and brighter toward the sun |
+
+## Lamps
+
+A lamp shines along its own -Z, and `Lamp::new` aims it for you. Its `light` is the radiance of a rectangle or a disc, and the
+radiant intensity of a spot. A one-sided panel that gives off `P` watts has a radiance of `P / (π × area)`.
+
+Lamps are plain data. Move, turn or dim one between frames and nothing is allocated. They cast shadows when the scene is traced.
+
+## Ray tracing
+
+On a graphics card that traces rays, `Gpu::request_traced` opens a device for it and `PbrConfig::trace` turns it on. The sun,
+lamps and point lights cast soft shadows. Without occlusion in `add_passes` the scene also gets reflections of what is outside
+the picture, and light that bounces once between surfaces.
+
+Each frame takes one ray for the sun and each lamp, one for all the point lights together, and a quarter of one for the bounce.
+That leaves a fine grain, so average frames: with temporal anti-aliasing, or with `Accumulate` for a film.
+`PbrScene::tracing` has the size of the sun, the limit on bright specks and the roughest surface that gets its own reflection.
+
+Here is how the [test of it](../tools/rays/src/lib.rs) opens the device. wgpu asks for the one unsafe line:
+
+```rust file=tools/rays/src/lib.rs
+fn open_traced() -> Result<Gpu, GpuError> {
+    #[expect(unsafe_code, reason = "wgpu asks for this before it traces rays")]
+    let experimental = unsafe { wgpu::ExperimentalFeatures::enabled() };
+    pollster::block_on(Gpu::request_traced(
+        Gpu::native_instance(),
+        None,
+        experimental,
+    ))
+}
+```
+
+`cargo run --release -p zenith-rays -- FOLDER` draws one room with and without rays and prints the time of each.
 
 `PbrConfig` sets the limits, and the memory is allocated once. Past a limit, `PbrError` says which.
 

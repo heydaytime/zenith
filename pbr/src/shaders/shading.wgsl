@@ -13,6 +13,7 @@ struct Shading {
     grid: vec4u,
     counts: vec4u,
     atmosphere: vec4f,
+    trace: vec4f,
 }
 
 struct Light {

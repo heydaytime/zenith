@@ -5,6 +5,7 @@ use zenith_core::wgpu;
 pub const FLAG_NORMAL_MAP: u32 = 1;
 pub const FLAG_ALPHA_MASK: u32 = 2;
 pub const FLAG_DOUBLE_SIDED: u32 = 4;
+pub const FLAG_DITHERED: u32 = 8;
 
 pub fn gltf_tangents(mesh: &mut MeshData) {
     mesh.compute_tangents();
@@ -12,6 +13,9 @@ pub fn gltf_tangents(mesh: &mut MeshData) {
         vertex.tangent[3] = -vertex.tangent[3];
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProgramId(pub(crate) u32);
 
 #[derive(Clone, Debug)]
 pub enum TextureSource {
@@ -58,6 +62,7 @@ impl MaterialTextures {
 pub enum AlphaMode {
     Opaque,
     Mask(f32),
+    Dithered,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +107,8 @@ impl Sampling {
 
 #[derive(Clone, Debug)]
 pub struct MaterialDesc {
+    pub program: Option<ProgramId>,
+    pub rows: Vec<[f32; 4]>,
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
@@ -111,6 +118,8 @@ pub struct MaterialDesc {
     pub occlusion_strength: f32,
     pub alpha: AlphaMode,
     pub double_sided: bool,
+    pub coat: f32,
+    pub coat_roughness: f32,
     pub textures: MaterialTextures,
     pub sampling: Sampling,
 }
@@ -118,6 +127,8 @@ pub struct MaterialDesc {
 impl Default for MaterialDesc {
     fn default() -> Self {
         Self {
+            program: None,
+            rows: Vec::new(),
             base_color: [1.0; 4],
             metallic: 1.0,
             roughness: 1.0,
@@ -127,6 +138,8 @@ impl Default for MaterialDesc {
             occlusion_strength: 1.0,
             alpha: AlphaMode::Opaque,
             double_sided: false,
+            coat: 0.0,
+            coat_roughness: 0.0,
             textures: MaterialTextures::default(),
             sampling: Sampling::default(),
         }
@@ -145,15 +158,18 @@ pub struct GpuMaterial {
     occlusion_strength: f32,
     alpha_cutoff: f32,
     flags: u32,
-    pad: [u32; 2],
+    coat: f32,
+    coat_roughness: f32,
+    program_row: u32,
+    pad: [u32; 3],
 }
 
 impl MaterialDesc {
     pub fn masked(&self) -> bool {
-        matches!(self.alpha, AlphaMode::Mask(_))
+        self.alpha != AlphaMode::Opaque
     }
 
-    pub(crate) fn gpu(&self) -> GpuMaterial {
+    pub(crate) fn gpu(&self, program_row: u32) -> GpuMaterial {
         let mut flags = 0;
         if self.textures.normal.is_some() {
             flags |= FLAG_NORMAL_MAP;
@@ -163,6 +179,10 @@ impl MaterialDesc {
             AlphaMode::Mask(cutoff) => {
                 flags |= FLAG_ALPHA_MASK;
                 cutoff
+            }
+            AlphaMode::Dithered => {
+                flags |= FLAG_ALPHA_MASK | FLAG_DITHERED;
+                0.5
             }
         };
         if self.double_sided {
@@ -178,7 +198,10 @@ impl MaterialDesc {
             occlusion_strength: self.occlusion_strength,
             alpha_cutoff,
             flags,
-            pad: [0; 2],
+            coat: self.coat.clamp(0.0, 1.0),
+            coat_roughness: self.coat_roughness,
+            program_row,
+            pad: [0; 3],
         }
     }
 }

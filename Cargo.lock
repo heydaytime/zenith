@@ -2929,6 +2929,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zenith-rays"
+version = "0.1.0"
+dependencies = [
+ "pollster",
+ "thiserror 2.0.21",
+ "zenith-core",
+ "zenith-headless",
+ "zenith-pbr",
+ "zenith-post",
+]
+
+[[package]]
 name = "zenith-scenes"
 version = "0.1.0"
 dependencies = [

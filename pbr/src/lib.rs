@@ -3,6 +3,7 @@ pub mod clusters;
 pub mod cull;
 mod error;
 pub mod hdr;
+pub mod lamps;
 mod layouts;
 pub mod material;
 pub mod pack;
@@ -11,6 +12,7 @@ mod scene;
 pub mod shaders;
 
 pub use error::PbrError;
+pub use lamps::{Lamp, LampShape};
 pub use layouts::PbrLayouts;
 pub use passes::{NORMALS_FORMAT, PbrPasses, PbrTargets, VELOCITY_FORMAT, add_passes};
 pub use scene::*;

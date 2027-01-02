@@ -2,6 +2,17 @@
 
 ## Next
 
+- Trace soft shadows, reflections and bounced light in hardware.
+  Open a device with `Gpu::request_traced` and set `PbrConfig::trace`. Every light then casts a soft shadow, polished surfaces
+  reflect what is outside the picture, and light bounces between surfaces. `PbrScene::tracing` has the settings. It needs a
+  graphics card with ray tracing, and a program of your own: browsers cannot do it.
+- Play a model's animations. `zenith-gltf` reads skins and clips, and `PbrScene` bends the mesh on the graphics card, with the
+  motion of every vertex for blur and anti-aliasing.
+- Write a surface of your own in WGSL. `PbrScene::add_program` runs it before the light, and `MaterialDesc::rows` gives it numbers.
+  Materials also gain a clear coat and a dithered opacity, and `PbrScene::set_material` changes one while the scene runs.
+- Average frames into one picture with `zenith_post::Accumulate`, for film quality.
+- Light a scene with panels, discs and spots. `PbrScene::lamps` takes up to 32, and each shows its own shape in a glossy surface.
+  They work in the browser too, where they cast no shadow.
 - Export films faster: draw the next frame while the last reads back.
   `Headless::reel` holds the frames in flight, `record` draws one and hands you finished pictures in order, and `finish` gives you
   the rest.

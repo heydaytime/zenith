@@ -59,13 +59,17 @@ fn sun_visibility(world: vec3f, geometric: vec3f, n_dot_l: f32, view_depth: f32,
     return visibility;
 }
 
-fn point_lighting(shaded: Shaded, n: vec3f, v: vec3f, world: vec3f, pixel: vec2f, view_depth: f32) -> vec3f {
+fn point_lighting(shaded: Shaded, n: vec3f, v: vec3f, world: vec3f, facet: vec3f, pixel: vec2f, view_depth: f32) -> vec3f {
     let grid = shading.grid;
     let tile = vec2u(pixel * vec2f(grid.xy) * frame.viewport.zw);
     let slice = cluster_slice(view_depth, shading.cluster_depth, grid.z);
     let cluster = min(tile.x, grid.x - 1u) + grid.x * (min(tile.y, grid.y - 1u) + grid.y * slice);
     let used = (shading.counts.x + 31u) / 32u;
     var color = vec3f(0.0);
+    var weights = 0.0;
+    var picked = 0u;
+    var seen = 0u;
+    let dice = chance(pixel, 5u);
     for (var word = 0u; word < used; word++) {
         var bits = cluster_masks[cluster * grid.w + word];
         while (bits != 0u) {
@@ -83,8 +87,20 @@ fn point_lighting(shaded: Shaded, n: vec3f, v: vec3f, world: vec3f, pixel: vec2f
             let inverse_distance = inverseSqrt(distance_squared);
             let l = to_light * inverse_distance;
             let alpha = min(shaded.alpha + 0.5 * light.source_radius * inverse_distance, 1.0);
-            color += point_light(shaded, n, v, l, alpha) * light.color * attenuation;
+            let added = point_light(shaded, n, v, l, alpha) * light.color * attenuation;
+            color += added;
+            if (TRACED) {
+                let weight = luminance(added);
+                weights += weight;
+                if (weight > 0.0 && fract(dice + 0.618034 * f32(seen)) * weights <= weight) {
+                    picked = word * 32u + bit;
+                }
+                seen += 1u;
+            }
         }
+    }
+    if (TRACED && weights > 0.0) {
+        color *= point_open(picked, world, facet, pixel);
     }
     return color;
 }
@@ -114,7 +130,17 @@ fn image_lighting(shaded: Shaded, n: vec3f, geometric: vec3f, v: vec3f, occlusio
     let horizon = min(1.0 + dot(reflected, geometric), 1.0);
     let diffuse = irradiance * shaded.diffuse_color * (vec3f(1.0) - response) * occlusion;
     let specular = prefiltered * response * shaded.energy_compensation * specular_occlusion * horizon * horizon;
-    return diffuse * shading.environment.x + specular * shading.environment.y;
+    let base = diffuse * shading.environment.x + specular * shading.environment.y;
+    if (!COATED || shaded.coat <= 0.0) {
+        return base;
+    }
+    let coat_roughness = sqrt(shaded.coat_alpha);
+    let coat_n_dot_v = max(dot(shaded.coat_normal, v), 1e-4);
+    let coat_dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(coat_n_dot_v, coat_roughness), 0.0).xy;
+    let coat = mix(coat_dfg.x, coat_dfg.y, 0.04) * shaded.coat;
+    let mirrored = rotate_environment(reflect(-v, shaded.coat_normal), shading.rotation);
+    let sheen = textureSampleLevel(specular_cube, linear_clamp, mirrored, shading.environment.w * coat_roughness).rgb;
+    return base * (1.0 - coat) + sheen * coat * shading.environment.y * occlusion;
 }
 
 fn fog_amount(direction: vec3f, distance: f32) -> f32 {
@@ -141,11 +167,12 @@ fn ambient_occlusion(pixel: vec2f) -> f32 {
     return textureLoad(screen_occlusion, min(vec2i(pixel), size - 1), 0).r;
 }
 
-fn shade_surface(in: MeshOut, surface: Surface, alpha: f32) -> vec3f {
+fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) -> vec3f {
     let to_eye = frame.position.xyz - in.world;
     let distance = length(to_eye);
     let v = to_eye / distance;
     let n = surface.normal;
+    let facet = flat_normal * select(-1.0, 1.0, dot(flat_normal, v) > 0.0);
     var shaded: Shaded;
     shaded.diffuse_color = surface.base_color.rgb * (1.0 - surface.metallic);
     shaded.f0 = mix(vec3f(0.04), surface.base_color.rgb, surface.metallic);
@@ -155,17 +182,28 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32) -> vec3f {
     shaded.n_dot_v = max(dot(n, v), 1e-4);
     shaded.dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(shaded.n_dot_v, shaded.perceptual_roughness), 0.0).xy;
     shaded.energy_compensation = vec3f(1.0) + shaded.f0 * (1.0 / max(shaded.dfg.y, 1e-3) - 1.0);
+    shaded.coat = surface.coat;
+    shaded.coat_normal = surface.geometric_normal;
+    shaded.coat_alpha = max(surface.coat_roughness * surface.coat_roughness, MIN_ALPHA);
     let view_depth = frame.position.w / max(in.clip.z, 1e-9);
     let l = shading.sun_direction.xyz;
     let geometric_n_dot_l = dot(surface.geometric_normal, l);
     var color = vec3f(0.0);
     if (geometric_n_dot_l > -0.2) {
-        let visibility = sun_visibility(in.world, surface.geometric_normal, geometric_n_dot_l, view_depth, in.clip.xy);
-        color += direct_light(shaded, n, v, l, alpha) * shading.sun_color.rgb * visibility;
+        let direct = direct_light(shaded, n, v, l, alpha) * shading.sun_color.rgb;
+        if (!TRACED || any(direct > vec3f(0.0))) {
+            color += direct * sun_open(in.world, surface.geometric_normal, facet, geometric_n_dot_l, view_depth, in.clip.xy);
+        }
     }
-    let contact = ambient_occlusion(in.clip.xy);
-    color += point_lighting(shaded, n, v, in.world, in.clip.xy, view_depth) * mix(1.0, contact, 0.6);
-    color += image_lighting(shaded, n, surface.geometric_normal, v, surface.occlusion * contact);
+    let contact = select(mix(1.0, ambient_occlusion(in.clip.xy), 0.6), 1.0, TRACED);
+    color += point_lighting(shaded, n, v, in.world, facet, in.clip.xy, view_depth) * contact;
+    for (var index = 0u; LAMPS && index < shading.counts.y; index++) {
+        let light = lamp_lighting(index, shaded, n, v, in.world);
+        if (any(light > vec3f(0.0))) {
+            color += light * contact * lamp_open(index, in.world, facet, in.clip.xy);
+        }
+    }
+    color += surroundings(shaded, n, surface.geometric_normal, facet, v, in.world, in.clip.xy, surface.occlusion);
     color += surface.emissive;
     return mix(color, fog_color(-v), fog_amount(-v, distance));
 }
@@ -174,10 +212,11 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32) -> vec3f {
 fn fs_forward(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let surface = material_surface(in, front);
     let alpha = filtered_alpha(surface.normal, surface.perceptual_roughness);
+    let flat_normal = normalize(cross(dpdx(in.world), dpdy(in.world)));
     if (ALPHA_MASK && surface.base_color.a < surface.alpha_cutoff) {
         discard;
     }
-    return vec4f(shade_surface(in, surface, alpha), 1.0);
+    return vec4f(shade_surface(in, surface, alpha, flat_normal), 1.0);
 }
 
 @fragment

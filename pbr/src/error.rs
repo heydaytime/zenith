@@ -26,6 +26,12 @@ pub enum PbrError {
     NoInstance { index: u32, count: u32 },
     #[error("{count} lights exceed the limit of {max}; raise PbrConfig::max_lights")]
     TooManyLights { count: usize, max: u32 },
+    #[error("a skin of {vertices} vertices was given {influences} influences")]
+    InfluenceCount { vertices: u32, influences: u32 },
+    #[error("the skeleton has {expected} joints but {given} were given")]
+    JointCount { expected: u32, given: u32 },
+    #[error("the material was added with {expected} program rows but given {given}")]
+    ProgramRows { expected: u32, given: u32 },
     #[error("environment `{path}`: {source}")]
     Environment { path: String, source: HdrError },
     #[error("environment `{path}` failed to load: {source}")]

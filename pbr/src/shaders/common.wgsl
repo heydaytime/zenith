@@ -24,11 +24,16 @@ struct Material {
     occlusion_strength: f32,
     alpha_cutoff: f32,
     flags: u32,
+    coat: f32,
+    coat_roughness: f32,
+    program_row: u32,
     pad0: u32,
     pad1: u32,
+    pad2: u32,
 }
 
 const FLAG_NORMAL_MAP: u32 = 1u;
+const FLAG_DITHERED: u32 = 8u;
 
 override ALPHA_MASK: bool = false;
 
@@ -37,6 +42,8 @@ override ALPHA_MASK: bool = false;
 @group(1) @binding(2) var<storage, read> transforms: array<Affine>;
 @group(1) @binding(3) var<storage, read> materials: array<Material>;
 @group(1) @binding(4) var<storage, read> previous_instances: array<Instance>;
+@group(1) @binding(5) var<storage, read> previous_positions: array<vec4f>;
+@group(1) @binding(6) var<storage, read> program_rows: array<vec4f>;
 
 fn affine_matrix(row0: vec4f, row1: vec4f, row2: vec4f) -> mat4x4f {
     return transpose(mat4x4f(row0, row1, row2, vec4f(0.0, 0.0, 0.0, 1.0)));
@@ -79,6 +86,8 @@ struct MeshOut {
     @location(2) tangent: vec4f,
     @location(3) uv: vec2f,
     @location(4) @interpolate(flat) instance: u32,
+    @location(5) color: vec4f,
+    @location(6) local: vec3f,
 }
 
 struct MeshIn {
@@ -86,6 +95,14 @@ struct MeshIn {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) tangent: vec4f,
+    @location(4) color: vec4f,
+}
+
+fn previous_position(vertex: u32, position: vec3f) -> vec3f {
+    if (vertex < arrayLength(&previous_positions)) {
+        return previous_positions[vertex].xyz;
+    }
+    return position;
 }
 
 fn mesh_out(vertex: MeshIn, index: u32) -> MeshOut {
@@ -98,6 +115,8 @@ fn mesh_out(vertex: MeshIn, index: u32) -> MeshOut {
     out.tangent = vec4f((model * vec4f(vertex.tangent.xyz, 0.0)).xyz, vertex.tangent.w * handedness(model));
     out.uv = vertex.uv;
     out.instance = index;
+    out.color = vertex.color;
+    out.local = vertex.position;
     return out;
 }
 

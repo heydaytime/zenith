@@ -92,13 +92,6 @@ fn hierarchy_materials_and_mirroring_survive_parsing() {
 
 #[test]
 fn unsupported_features_fail_with_the_reason() {
-    let blend = r#"{"alphaMode": "BLEND"}"#;
-    let error = build(&document(blend, "", r#"[{"mesh": 0}]"#)).unwrap_err();
-    assert!(
-        matches!(error, GltfError::BlendMode { material: 0, .. }),
-        "{error}"
-    );
-
     let second_set =
         r#"{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}}"#;
     let error = build(&document(second_set, "", r#"[{"mesh": 0}]"#)).unwrap_err();

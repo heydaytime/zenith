@@ -1,25 +1,36 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod bounce;
 mod clusters;
 mod forward;
 mod ibl;
 mod prepass;
+#[cfg(not(target_arch = "wasm32"))]
+mod rays;
 mod reflect;
 mod shadow;
+mod skin;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use bounce::BouncePass;
 pub use clusters::ClusterPass;
 pub use forward::ForwardPass;
 pub use ibl::IblPass;
 pub use prepass::PrepassPass;
+#[cfg(not(target_arch = "wasm32"))]
+pub use rays::RayPass;
 pub use reflect::ReflectStage;
 pub use shadow::ShadowPass;
+pub use skin::SkinPass;
 
 use zenith_core::graph::{Graph, PassError, PassHandle, Raster, TargetDesc, TargetId, TargetSize};
 use zenith_core::mesh::Vertex;
-use zenith_core::pipeline::RenderPipeline;
-use zenith_core::{Gpu, wgpu};
+use zenith_core::pipeline::{RenderPipeline, StillCompiling};
+use zenith_core::{Gpu, shader, wgpu};
 use zenith_post::{AoInputs, AoOutput, AoSettings, Getter, Gtao};
 
 use crate::material::Variant;
-use crate::scene::{PbrScene, PbrWorld};
+use crate::scene::{MaterialLook, PbrScene, PbrWorld};
+use crate::shaders::{NO_PROGRAM, with_program};
 
 pub const NORMALS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -73,6 +84,11 @@ pub fn add_passes<W: PbrWorld>(
         velocity,
     };
     let ibl = graph.add_pass(IblPass::new(gpu, scene));
+    graph.add_pass(SkinPass::new(gpu, scene));
+    #[cfg(not(target_arch = "wasm32"))]
+    if scene.traced() {
+        graph.add_pass(RayPass::default());
+    }
     let clusters = graph.add_pass(ClusterPass::new(gpu, scene));
     let shadow = graph.add_pass(ShadowPass::new(gpu, scene));
     let prepass = graph.add_pass(PrepassPass::new(gpu, scene, targets));
@@ -87,11 +103,17 @@ pub fn add_passes<W: PbrWorld>(
             settings,
         )
     });
+    let bounce = if ao.is_none() {
+        add_bounce(graph, gpu, scene, targets)
+    } else {
+        None
+    };
     let forward = graph.add_pass(ForwardPass::new(
         gpu,
         scene,
         targets,
         ao.as_ref().map(|output| output.ao),
+        bounce,
     ));
     let output = if reflections {
         let traced = graph.transient(TargetDesc::new(
@@ -122,30 +144,96 @@ pub fn add_passes<W: PbrWorld>(
     (passes, ao)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn add_bounce<W: PbrWorld>(
+    graph: &mut Graph<W>,
+    gpu: &Gpu,
+    scene: &PbrScene,
+    targets: PbrTargets,
+) -> Option<TargetId> {
+    let rays = scene.rays.as_ref()?;
+    let mut target = |label| {
+        graph.transient(TargetDesc::new(
+            label,
+            bounce::BOUNCE_FORMAT,
+            TargetSize::Render(0.5),
+        ))
+    };
+    let found = target("pbr.bounce");
+    let settled = target("pbr.bounce.settled");
+    let layout = &rays.layout;
+    graph.add_pass(BouncePass::new(gpu, scene, layout, targets, None, found));
+    graph.add_pass(BouncePass::new(
+        gpu,
+        scene,
+        layout,
+        targets,
+        Some(found),
+        settled,
+    ));
+    Some(settled)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn add_bounce<W>(_: &mut Graph<W>, _: &Gpu, _: &PbrScene, _: PbrTargets) -> Option<TargetId> {
+    None
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct MeshPipelineSpec<'a> {
     pub label: &'a str,
     pub layout: &'a wgpu::PipelineLayout,
-    pub module: &'a wgpu::ShaderModule,
     pub vertex: &'a str,
     pub fragment: Option<&'a str>,
     pub targets: &'a [Option<wgpu::ColorTargetState>],
     pub depth: wgpu::DepthStencilState,
 }
 
-pub(crate) fn variant_pipelines(gpu: &Gpu, spec: &MeshPipelineSpec<'_>) -> [RenderPipeline; 4] {
-    Variant::ALL.map(|variant| {
-        let constants = variant.constants();
+pub(crate) type ProgramPipelines = Vec<[RenderPipeline; 4]>;
+
+pub(crate) fn program_modules(
+    gpu: &Gpu,
+    scene: &PbrScene,
+    label: &str,
+    parts: &[&str],
+) -> Vec<wgpu::ShaderModule> {
+    std::iter::once(NO_PROGRAM)
+        .chain(scene.programs.iter().map(String::as_str))
+        .map(|program| shader::module(gpu, label, &with_program(parts, program)))
+        .collect()
+}
+
+pub(crate) fn program_pipelines(
+    gpu: &Gpu,
+    scene: &PbrScene,
+    parts: &[&str],
+    spec: &MeshPipelineSpec<'_>,
+) -> ProgramPipelines {
+    program_modules(gpu, scene, spec.label, parts)
+        .iter()
+        .map(|module| Variant::ALL.map(|variant| spec.pipeline(gpu, module, variant, &[])))
+        .collect()
+}
+
+impl MeshPipelineSpec<'_> {
+    pub(crate) fn pipeline(
+        &self,
+        gpu: &Gpu,
+        module: &wgpu::ShaderModule,
+        variant: Variant,
+        constants: &[(&str, f64)],
+    ) -> RenderPipeline {
+        let constants = [&variant.constants(), constants].concat();
         let options = wgpu::PipelineCompilationOptions {
             constants: &constants,
             ..Default::default()
         };
         gpu.render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(spec.label),
-            layout: Some(spec.layout),
+            label: Some(self.label),
+            layout: Some(self.layout),
             vertex: wgpu::VertexState {
-                module: spec.module,
-                entry_point: Some(spec.vertex),
+                module,
+                entry_point: Some(self.vertex),
                 compilation_options: options.clone(),
                 buffers: &Vertex::BUFFERS,
             },
@@ -153,34 +241,40 @@ pub(crate) fn variant_pipelines(gpu: &Gpu, spec: &MeshPipelineSpec<'_>) -> [Rend
                 cull_mode: variant.cull(),
                 ..Default::default()
             },
-            depth_stencil: Some(spec.depth.clone()),
+            depth_stencil: Some(self.depth.clone()),
             multisample: wgpu::MultisampleState::default(),
-            fragment: spec
+            fragment: self
                 .fragment
-                .filter(|_| variant.masked || !spec.targets.is_empty())
+                .filter(|_| variant.masked || !self.targets.is_empty())
                 .map(|entry_point| wgpu::FragmentState {
-                    module: spec.module,
+                    module,
                     entry_point: Some(entry_point),
                     compilation_options: options.clone(),
-                    targets: spec.targets,
+                    targets: self.targets,
                 }),
             multiview_mask: None,
             cache: None,
         })
-    })
+    }
 }
 
-pub(crate) fn draw_batches(
+pub(crate) fn plain<'a>(
+    pipelines: &'a ProgramPipelines,
+) -> impl Fn(MaterialLook) -> Result<&'a wgpu::RenderPipeline, StillCompiling> {
+    |look| pipelines[look.program][look.variant.index()].get()
+}
+
+pub(crate) fn draw_batches<'a>(
     raster: &mut Raster<'_>,
     scene: &PbrScene,
     view: usize,
-    pipelines: &[RenderPipeline; 4],
+    pipeline: impl Fn(MaterialLook) -> Result<&'a wgpu::RenderPipeline, StillCompiling>,
     pass: &'static str,
 ) -> Result<(), PassError> {
     let geometry = &scene.geometry;
     raster.set_vertex_buffer(0, geometry.vertices.slice(..));
     raster.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-    let mut bound_variant = None;
+    let mut bound_look = None;
     let mut bound_material = None;
     let base = view as u32 * geometry.max_instances;
     for &index in &geometry.draw_order {
@@ -190,9 +284,10 @@ pub(crate) fn draw_batches(
             continue;
         }
         let slot = &scene.materials[batch.material.0 as usize];
-        if bound_variant != Some(slot.variant) {
-            raster.set_pipeline(pipelines[slot.variant.index()].get()?);
-            bound_variant = Some(slot.variant);
+        let look = slot.look();
+        if bound_look != Some(look) {
+            raster.set_pipeline(pipeline(look)?);
+            bound_look = Some(look);
         }
         if bound_material != Some(batch.material) {
             let group = slot.group.as_ref().ok_or_else(|| PassError::Failed {

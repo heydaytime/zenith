@@ -1,9 +1,8 @@
 use zenith_core::camera::{DEPTH_CLEAR, DEPTH_FORMAT};
 use zenith_core::graph::{Pass, PassCx, PassError, PassIo};
-use zenith_core::pipeline::RenderPipeline;
 use zenith_core::{Gpu, shader, wgpu};
 
-use super::{MeshPipelineSpec, draw_batches, variant_pipelines};
+use super::{MeshPipelineSpec, ProgramPipelines, draw_batches, plain, program_pipelines};
 use crate::cascades::CASCADES;
 use crate::scene::{PbrScene, PbrWorld};
 use crate::shaders::SHADOW_PARTS;
@@ -16,7 +15,7 @@ pub const SHADOW_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
 
 #[derive(Debug)]
 pub struct ShadowPass {
-    pipelines: [RenderPipeline; 4],
+    pipelines: ProgramPipelines,
 }
 
 impl ShadowPass {
@@ -27,14 +26,14 @@ impl ShadowPass {
             "pbr.shadow",
             &[&layouts.geometry, &layouts.material, &layouts.cascade],
         );
-        let module = shader::module(gpu, "pbr.shadow", &SHADOW_PARTS);
         Self {
-            pipelines: variant_pipelines(
+            pipelines: program_pipelines(
                 gpu,
+                scene,
+                &SHADOW_PARTS,
                 &MeshPipelineSpec {
                     label: "pbr.shadow",
                     layout: &layout,
-                    module: &module,
                     vertex: "vs_shadow",
                     fragment: Some("fs_shadow"),
                     targets: &[],
@@ -62,6 +61,9 @@ impl<W: PbrWorld> Pass<W> for ShadowPass {
 
     fn execute(&mut self, cx: &mut PassCx<'_>, world: &W) -> Result<(), PassError> {
         let scene = world.pbr();
+        if scene.traced() {
+            return Ok(());
+        }
         let recorder = cx.encoder()?;
         let enabled = scene.sun.shadows;
         for cascade in 0..CASCADES {
@@ -84,7 +86,7 @@ impl<W: PbrWorld> Pass<W> for ShadowPass {
                     &mut raster,
                     scene,
                     1 + cascade,
-                    &self.pipelines,
+                    plain(&self.pipelines),
                     "pbr.shadows",
                 )?;
             }

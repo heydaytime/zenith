@@ -7,6 +7,8 @@ struct PrepassOut {
     @location(4) @interpolate(flat) instance: u32,
     @location(5) current: vec4f,
     @location(6) previous: vec4f,
+    @location(7) color: vec4f,
+    @location(8) local: vec3f,
 }
 
 struct PrepassTargets {
@@ -15,10 +17,10 @@ struct PrepassTargets {
 }
 
 @vertex
-fn vs_prepass(vertex: MeshIn, @builtin(instance_index) slot: u32) -> PrepassOut {
+fn vs_prepass(vertex: MeshIn, @builtin(instance_index) slot: u32, @builtin(vertex_index) at: u32) -> PrepassOut {
     let index = visible[slot];
     let mesh = mesh_out(vertex, index);
-    let previous_world = previous_model(index) * vec4f(vertex.position, 1.0);
+    let previous_world = previous_model(index) * vec4f(previous_position(at, vertex.position), 1.0);
     var out: PrepassOut;
     out.clip = mesh.clip;
     out.world = mesh.world;
@@ -26,6 +28,8 @@ fn vs_prepass(vertex: MeshIn, @builtin(instance_index) slot: u32) -> PrepassOut 
     out.tangent = mesh.tangent;
     out.uv = mesh.uv;
     out.instance = index;
+    out.color = mesh.color;
+    out.local = mesh.local;
     out.current = frame.unjittered_view_proj * vec4f(mesh.world, 1.0);
     out.previous = frame.prev_view_proj * previous_world;
     return out;
@@ -40,6 +44,8 @@ fn fs_prepass(in: PrepassOut, @builtin(front_facing) front: bool) -> PrepassTarg
     mesh.tangent = in.tangent;
     mesh.uv = in.uv;
     mesh.instance = in.instance;
+    mesh.color = in.color;
+    mesh.local = in.local;
     let surface = material_surface(mesh, front);
     if (ALPHA_MASK && surface.base_color.a < surface.alpha_cutoff) {
         discard;

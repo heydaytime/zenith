@@ -48,12 +48,14 @@ pub enum GltfError {
         material: usize,
         set: u32,
     },
-    #[error(
-        "`{path}`: material {material} uses alpha blending, which the forward renderer does not draw"
-    )]
-    BlendMode { path: String, material: usize },
     #[error("`{path}`: image {image} is a data URI without a MIME type")]
     ImageMime { path: String, image: usize },
+    #[error("`{path}`: {what} in the skin or animation {index} does not fit the model")]
+    BadSkin {
+        path: String,
+        index: usize,
+        what: &'static str,
+    },
     #[error("`{path}` has no scene to instantiate")]
     NoScene { path: String },
     #[error(transparent)]
@@ -85,7 +87,7 @@ impl GltfError {
             | Self::UnsupportedMode { path, .. }
             | Self::IndexOutOfRange { path, .. }
             | Self::TexCoordSet { path, .. }
-            | Self::BlendMode { path, .. }
+            | Self::BadSkin { path, .. }
             | Self::ImageMime { path, .. }
             | Self::NoScene { path } => path,
             Self::Pbr(_) => "",

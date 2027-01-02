@@ -1,4 +1,4 @@
-use zenith_core::glam::{Affine3A, Vec3};
+use zenith_core::glam::{Affine3A, Mat4, Vec3, Vec4};
 use zenith_core::mesh::{MeshData, Vertex};
 use zenith_core::texture::memory::{MemoryCategory, TrackedBuffer};
 use zenith_core::{Gpu, wgpu};
@@ -24,6 +24,7 @@ pub struct BatchId(pub(crate) u32);
 pub struct MeshRecord {
     pub first_index: u32,
     pub index_count: u32,
+    pub vertex_count: u32,
     pub base_vertex: i32,
     pub sphere: Sphere,
 }
@@ -51,6 +52,11 @@ pub struct GpuInstance {
 impl GpuInstance {
     fn group(&self) -> usize {
         (self.ids >> 16) as usize
+    }
+
+    fn transform(&self) -> Affine3A {
+        let [x, y, z] = self.rows.map(Vec4::from);
+        Affine3A::from_mat4(Mat4::from_cols(x, y, z, Vec4::W).transpose())
     }
 }
 
@@ -110,6 +116,7 @@ pub(crate) struct Geometry {
     pub(crate) max_instances: u32,
     pub(crate) instance_buffer: TrackedBuffer,
     dirty: Option<(u32, u32)>,
+    pub(crate) moved: bool,
     previous: Vec<GpuInstance>,
     previous_stale: Option<(u32, u32)>,
     pub(crate) previous_buffer: TrackedBuffer,
@@ -131,6 +138,8 @@ pub(crate) struct GeometryLimits {
     pub instances: u32,
     pub batches: u32,
     pub groups: u32,
+    pub skinned: u32,
+    pub traced: bool,
 }
 
 impl Geometry {
@@ -138,22 +147,27 @@ impl Geometry {
         let storage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let bytes = |count: u32, size: usize| u64::from(count.max(1)) * size as u64;
         let instances = limits.instances as usize;
+        let traced = if limits.traced {
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::BLAS_INPUT
+        } else {
+            wgpu::BufferUsages::empty()
+        };
         Self {
             vertices: gpu.buffer(
                 "pbr.vertices",
-                bytes(limits.vertices, size_of::<Vertex>()),
-                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                bytes(limits.vertices + limits.skinned.max(1), size_of::<Vertex>()),
+                storage | wgpu::BufferUsages::VERTEX | traced,
                 MemoryCategory::Meshes,
             ),
             indices: gpu.buffer(
                 "pbr.indices",
                 bytes(limits.indices, size_of::<u32>()),
-                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST | traced,
                 MemoryCategory::Meshes,
             ),
-            vertex_cursor: 0,
+            vertex_cursor: limits.skinned.max(1),
             index_cursor: 0,
-            vertex_capacity: limits.vertices,
+            vertex_capacity: limits.vertices + limits.skinned.max(1),
             index_capacity: limits.indices,
             meshes: Vec::new(),
             batches: Vec::with_capacity(limits.batches as usize),
@@ -175,6 +189,7 @@ impl Geometry {
                 MemoryCategory::Buffers,
             ),
             dirty: None,
+            moved: true,
             previous: vec![GpuInstance::default(); instances],
             previous_stale: None,
             previous_buffer: gpu.buffer(
@@ -238,6 +253,7 @@ impl Geometry {
         self.meshes.push(MeshRecord {
             first_index: self.index_cursor,
             index_count,
+            vertex_count,
             base_vertex: self.vertex_cursor as i32,
             sphere: Sphere {
                 center: bounds.center,
@@ -247,6 +263,20 @@ impl Geometry {
         self.vertex_cursor += vertex_count;
         self.index_cursor += index_count;
         Ok(MeshId(self.meshes.len() as u32 - 1))
+    }
+
+    pub(crate) fn adopt(&mut self, record: MeshRecord) -> MeshId {
+        self.meshes.push(record);
+        MeshId(self.meshes.len() as u32 - 1)
+    }
+
+    pub(crate) fn reshape(&mut self, mesh: u32, sphere: Sphere) {
+        self.meshes[mesh as usize].sphere = sphere;
+        for batch in self.batches.iter().filter(|batch| batch.mesh.0 == mesh) {
+            for slot in batch.first as usize..(batch.first + batch.count) as usize {
+                self.local_spheres[slot] = sphere.transformed(&self.instances[slot].transform());
+            }
+        }
     }
 
     pub(crate) fn add_batch(
@@ -311,6 +341,7 @@ impl Geometry {
         self.instances[slot as usize] = instance.pack(batch.material);
         self.local_spheres[slot as usize] = mesh.sphere.transformed(&instance.transform);
         self.dirty = Some(Self::widen(self.dirty, slot));
+        self.moved = true;
         Ok(())
     }
 
@@ -347,6 +378,7 @@ impl Geometry {
 
     pub(crate) fn truncate(&mut self, batch: BatchId, count: u32) {
         let record = &mut self.batches[batch.0 as usize];
+        self.moved |= count < record.count;
         record.count = record.count.min(count);
     }
 
@@ -362,7 +394,14 @@ impl Geometry {
         self.group_rows[usize::from(group)] = affine_rows(&transform);
         self.group_scales[usize::from(group)] = max_scale(&transform);
         self.groups_dirty = true;
+        self.moved = true;
         Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn placement(&self, slot: u32) -> Affine3A {
+        let instance = &self.instances[slot as usize];
+        self.groups[instance.group()] * instance.transform()
     }
 
     pub(crate) fn cull(&mut self, views: &[Frustum; VIEWS]) {

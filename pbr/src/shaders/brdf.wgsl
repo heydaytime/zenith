@@ -51,6 +51,24 @@ struct Shaded {
     energy_compensation: vec3f,
     dfg: vec2f,
     n_dot_v: f32,
+    coat: f32,
+    coat_alpha: f32,
+    coat_normal: vec3f,
+}
+
+override COATED: bool = true;
+
+fn under_coat(shaded: Shaded, base: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec3f {
+    if (!COATED || shaded.coat <= 0.0) {
+        return base;
+    }
+    let h = normalize(v + l);
+    let n = shaded.coat_normal;
+    let n_dot_l = clamp(dot(n, l), 0.0, 1.0);
+    let n_dot_v = max(dot(n, v), 1e-4);
+    let fresnel = f_schlick_scalar(0.04, 1.0, clamp(dot(l, h), 0.0, 1.0)) * shaded.coat;
+    let specular = d_ggx(clamp(dot(n, h), 0.0, 1.0), alpha) * v_smith_ggx_correlated(n_dot_v, n_dot_l, alpha);
+    return base * (1.0 - fresnel) + vec3f(specular * fresnel * n_dot_l);
 }
 
 fn direct_light(shaded: Shaded, n: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec3f {
@@ -63,7 +81,7 @@ fn direct_light(shaded: Shaded, n: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec
     let f = f_schlick(shaded.f0, shaded.f90, l_dot_h);
     let specular = d * vis * f * shaded.energy_compensation;
     let diffuse = shaded.diffuse_color * fd_burley(shaded.n_dot_v, n_dot_l, l_dot_h, shaded.alpha);
-    return (diffuse + specular) * n_dot_l;
+    return under_coat(shaded, (diffuse + specular) * n_dot_l, v, l, shaded.coat_alpha);
 }
 
 fn point_light(shaded: Shaded, n: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec3f {
@@ -73,5 +91,6 @@ fn point_light(shaded: Shaded, n: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec3
     let l_dot_h = clamp(dot(l, h), 0.0, 1.0);
     let specular = d_ggx(n_dot_h, alpha) * v_smith_ggx_correlated(shaded.n_dot_v, n_dot_l, alpha)
         * f_schlick(shaded.f0, shaded.f90, l_dot_h) * shaded.energy_compensation;
-    return (shaded.diffuse_color * (1.0 / PI) + specular) * n_dot_l;
+    let base = (shaded.diffuse_color * (1.0 / PI) + specular) * n_dot_l;
+    return under_coat(shaded, base, v, l, min(shaded.coat_alpha + alpha - shaded.alpha, 1.0));
 }

@@ -2,12 +2,15 @@ use std::collections::HashMap;
 
 use gltf::mesh::Mode;
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
-use zenith_core::glam::{Affine3A, Mat4, Vec2, Vec3};
+use zenith_core::glam::{Affine3A, Mat4, Quat, Vec2, Vec3};
 use zenith_core::mesh::{MeshData, Vertex};
 use zenith_core::wgpu;
 use zenith_pbr::material::{AlphaMode, MaterialDesc, Sampling, gltf_tangents};
 
+use zenith_pbr::Influence;
+
 use crate::error::GltfError;
+use crate::pose::{Channel, ClipData, Easing, Keys, NodeData, Placement, SkinData};
 use crate::uri::{decode_data_uri, is_data_uri, resolve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,6 +46,7 @@ pub struct ImageData {
 
 #[derive(Clone, Debug)]
 pub struct MaterialData {
+    pub name: String,
     pub desc: MaterialDesc,
     pub images: [Option<usize>; 5],
 }
@@ -51,11 +55,14 @@ pub struct MaterialData {
 pub struct PrimitiveData {
     pub mesh: MeshData,
     pub material: Option<usize>,
+    pub influences: Vec<Influence>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawData {
     pub primitive: usize,
+    pub node: usize,
+    pub skin: Option<usize>,
     pub transform: Affine3A,
 }
 
@@ -66,6 +73,9 @@ pub struct ModelData {
     pub materials: Vec<MaterialData>,
     pub primitives: Vec<PrimitiveData>,
     pub draws: Vec<DrawData>,
+    pub nodes: Vec<NodeData>,
+    pub skins: Vec<SkinData>,
+    pub clips: Vec<ClipData>,
 }
 
 pub fn parse_document(path: &str, bytes: &[u8]) -> Result<gltf::Gltf, GltfError> {
@@ -149,14 +159,24 @@ impl ModelData {
             materials,
             primitives: Vec::new(),
             draws: Vec::new(),
+            nodes: Vec::new(),
+            skins: Vec::new(),
+            clips: Vec::new(),
         };
         let mut cache = HashMap::new();
-        let mut stack: Vec<(gltf::Node<'_>, Mat4)> =
-            scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
-        while let Some((node, parent)) = stack.pop() {
-            let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        let mut order = vec![None; document.nodes().len()];
+        let mut stack: Vec<(gltf::Node<'_>, Option<usize>, Mat4)> = scene
+            .nodes()
+            .map(|node| (node, None, Mat4::IDENTITY))
+            .collect();
+        while let Some((node, parent, above)) = stack.pop() {
+            let world = above * Mat4::from_cols_array_2d(&node.transform().matrix());
+            let at = model.nodes.len();
+            order[node.index()] = Some(at);
+            model.nodes.push(node_data(&node, parent));
             if let Some(mesh) = node.mesh() {
-                let flipped = world.determinant() < 0.0;
+                let skin = node.skin().map(|skin| skin.index());
+                let flipped = skin.is_none() && world.determinant() < 0.0;
                 for primitive in mesh.primitives() {
                     let key = (mesh.index(), primitive.index(), flipped);
                     let index = if let Some(&index) = cache.get(&key) {
@@ -167,16 +187,131 @@ impl ModelData {
                         cache.insert(key, model.primitives.len() - 1);
                         model.primitives.len() - 1
                     };
+                    let skinned = !model.primitives[index].influences.is_empty();
                     model.draws.push(DrawData {
                         primitive: index,
+                        node: at,
+                        skin: skin.filter(|_| skinned),
                         transform: Affine3A::from_mat4(world),
                     });
                 }
             }
-            stack.extend(node.children().map(|child| (child, world)));
+            stack.extend(node.children().map(|child| (child, Some(at), world)));
         }
+        model.skins = document
+            .skins()
+            .map(|skin| skin_data(path, &skin, buffers, &order))
+            .collect::<Result<_, _>>()?;
+        model.clips = document
+            .animations()
+            .map(|clip| clip_data(path, &clip, buffers, &order))
+            .collect::<Result<_, _>>()?;
         Ok(model)
     }
+}
+
+fn node_data(node: &gltf::Node<'_>, parent: Option<usize>) -> NodeData {
+    let (translation, rotation, scale) = node.transform().decomposed();
+    NodeData {
+        name: node.name().unwrap_or_default().to_owned(),
+        parent,
+        rest: Placement {
+            translation: translation.into(),
+            rotation: Quat::from_array(rotation).normalize(),
+            scale: scale.into(),
+        },
+    }
+}
+
+fn skin_data(
+    path: &str,
+    skin: &gltf::Skin<'_>,
+    buffers: &[Vec<u8>],
+    order: &[Option<usize>],
+) -> Result<SkinData, GltfError> {
+    let bad = |what| GltfError::BadSkin {
+        path: path.to_owned(),
+        index: skin.index(),
+        what,
+    };
+    let joints = skin
+        .joints()
+        .map(|joint| order[joint.index()].ok_or_else(|| bad("a joint outside the scene")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let reader = skin.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
+    let inverse_bind = reader.read_inverse_bind_matrices().map_or_else(
+        || vec![Affine3A::IDENTITY; joints.len()],
+        |matrices| {
+            matrices
+                .map(|matrix| Affine3A::from_mat4(Mat4::from_cols_array_2d(&matrix)))
+                .collect()
+        },
+    );
+    if inverse_bind.len() < joints.len() {
+        return Err(bad("a joint without a bind matrix"));
+    }
+    Ok(SkinData {
+        joints,
+        inverse_bind,
+    })
+}
+
+fn clip_data(
+    path: &str,
+    clip: &gltf::Animation<'_>,
+    buffers: &[Vec<u8>],
+    order: &[Option<usize>],
+) -> Result<ClipData, GltfError> {
+    use gltf::animation::Interpolation;
+    use gltf::animation::util::ReadOutputs;
+    let bad = |what| GltfError::BadSkin {
+        path: path.to_owned(),
+        index: clip.index(),
+        what,
+    };
+    let mut channels = Vec::new();
+    for channel in clip.channels() {
+        let Some(node) = order[channel.target().node().index()] else {
+            continue;
+        };
+        let reader = channel.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
+        let times: Vec<f32> = reader
+            .read_inputs()
+            .ok_or_else(|| bad("a channel without times"))?
+            .collect();
+        let keys = match reader
+            .read_outputs()
+            .ok_or_else(|| bad("a channel without values"))?
+        {
+            ReadOutputs::Translations(values) => {
+                Keys::Translation(values.map(Vec3::from).collect())
+            }
+            ReadOutputs::Rotations(values) => {
+                Keys::Rotation(values.into_f32().map(Quat::from_array).collect())
+            }
+            ReadOutputs::Scales(values) => Keys::Scale(values.map(Vec3::from).collect()),
+            ReadOutputs::MorphTargetWeights(_) => continue,
+        };
+        channels.push(Channel {
+            node,
+            times,
+            keys,
+            easing: match channel.sampler().interpolation() {
+                Interpolation::Step => Easing::Step,
+                Interpolation::Linear => Easing::Linear,
+                Interpolation::CubicSpline => Easing::Cubic,
+            },
+        });
+    }
+    let seconds = channels
+        .iter()
+        .filter_map(|channel| channel.times.last().copied())
+        .fold(0.0, f32::max);
+    Ok(ClipData {
+        name: clip.name().unwrap_or_default().to_owned(),
+        seconds,
+        channels,
+    })
 }
 
 fn image_data(
@@ -258,12 +393,7 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
     let alpha = match material.alpha_mode() {
         gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
         gltf::material::AlphaMode::Mask => AlphaMode::Mask(material.alpha_cutoff().unwrap_or(0.5)),
-        gltf::material::AlphaMode::Blend => {
-            return Err(GltfError::BlendMode {
-                path: path.to_owned(),
-                material: index,
-            });
-        }
+        gltf::material::AlphaMode::Blend => AlphaMode::Dithered,
     };
     let textures: [Option<(gltf::Texture<'_>, u32)>; 5] = [
         pbr.base_color_texture()
@@ -298,6 +428,11 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
         .next()
         .map(|(texture, _)| sampling(&texture.sampler()))
         .unwrap_or_default();
+    let coat = material.extension_value("KHR_materials_clearcoat");
+    let coated = |key: &str| {
+        coat.and_then(|coat| coat.get(key)?.as_f64())
+            .map_or(0.0, |value| value as f32)
+    };
     let desc = MaterialDesc {
         base_color: pbr.base_color_factor(),
         metallic: pbr.metallic_factor(),
@@ -312,10 +447,13 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
             .map_or(1.0, |occlusion| occlusion.strength()),
         alpha,
         double_sided: material.double_sided(),
+        coat: coated("clearcoatFactor"),
+        coat_roughness: coated("clearcoatRoughnessFactor"),
         sampling,
         ..MaterialDesc::default()
     };
     Ok(MaterialData {
+        name: material.name().unwrap_or_default().to_owned(),
         desc,
         images: textures.map(|texture| texture.map(|(texture, _)| texture.source().index())),
     })
@@ -389,6 +527,18 @@ fn primitive_data(
         .map_or_else(|| vec![[0.0; 2]; count], |uvs| uvs.into_f32().collect());
     let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(Iterator::collect);
     let tangents: Option<Vec<[f32; 4]>> = reader.read_tangents().map(Iterator::collect);
+    let colors: Option<Vec<[u8; 4]>> = reader
+        .read_colors(0)
+        .map(|colors| colors.into_rgba_u8().collect());
+    let mut influences: Vec<Influence> = match (reader.read_joints(0), reader.read_weights(0)) {
+        (Some(joints), Some(weights)) => joints
+            .into_u16()
+            .zip(weights.into_f32())
+            .map(|(joints, weights)| Influence { joints, weights })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let rounded = normals.is_some();
     let mut data = match normals {
         Some(normals) => MeshData {
             vertices: (0..count)
@@ -399,12 +549,22 @@ fn primitive_data(
                     tangent: tangents
                         .as_ref()
                         .map_or([0.0; 4], |tangents| tangents[index]),
+                    color: [u8::MAX; 4],
                 })
                 .collect(),
-            indices,
+            indices: indices.clone(),
         },
         None => flat_shaded(&positions, &uvs, &indices),
     };
+    if !rounded && !influences.is_empty() {
+        influences = indices.iter().map(|&at| influences[at as usize]).collect();
+    }
+    if let Some(colors) = colors {
+        let source = |at: usize| if rounded { at } else { indices[at] as usize };
+        for (at, vertex) in data.vertices.iter_mut().enumerate() {
+            vertex.color = colors[source(at)];
+        }
+    }
     if tangents.is_none() || data.vertices.len() != count {
         gltf_tangents(&mut data);
     }
@@ -416,6 +576,7 @@ fn primitive_data(
     Ok(PrimitiveData {
         mesh: data,
         material: primitive.material().index(),
+        influences,
     })
 }
 

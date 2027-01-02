@@ -12,7 +12,7 @@ Run [the checks](docs/testing.md). A change to what a scene draws comes with its
 
 Most of these are enforced by the compiler or a check.
 
-- **No `unsafe`.** Every crate forbids it.
+- **No `unsafe`.** Every crate forbids it, except for one line in `tools/rays`: wgpu asks for it before it traces rays.
 - **No panics.** `unwrap`, `expect` and `panic!` are allowed only in tests. An error is a type that says what went wrong.
 - **Nothing per frame that can be done once.** Pipelines, bindings and buffers are made when a scene starts or in
   `Pass::resize`. Uniforms are written with `queue.write_buffer`. A running scene allocates nothing.

@@ -27,11 +27,20 @@ on the way, and `Model::check` returns the first that failed. `Model::bounds` he
 
 The number given to `Model::spawn` is a group. `PbrScene::set_group` moves everything in it together.
 
+## Play a clip
+
+`Model::clips` holds the animations, `Model::nodes` the tree they move and `Model::skins` what each joint pulls on. On each frame:
+
+1. Start from `Pose::rest`, and let `ClipData::apply` write a moment of the clip over it.
+2. `Pose::places` gives the place of every node.
+3. Multiply each joint's place by its inverse bind matrix, and hand the result to `PbrScene::set_joints`.
+
 ## What it reads
 
 | Reads | Ignores |
 | --- | --- |
-| Meshes, with normals and tangents made where missing | Skins, morph targets and animations |
+| Meshes, with normals and tangents made where missing | Morph targets |
+| Skins and animation clips, by name | |
 | The node tree, flattened into places | Cameras and lights |
 | Metal and rough materials with all five textures, and the strength of a glow | Other material extensions |
 | Cut-out and two-sided materials | |

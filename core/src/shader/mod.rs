@@ -40,6 +40,27 @@ pub struct WgslError {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn check_wgsl(label: &str, parts: &[&str]) -> Result<(), WgslError> {
+    check(label, parts, naga::valid::Capabilities::default())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_traced(label: &str, parts: &[&str]) -> Result<(), WgslError> {
+    check(
+        label,
+        parts,
+        naga::valid::Capabilities::default()
+            | naga::valid::Capabilities::RAY_QUERY
+            | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+            | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check(
+    label: &str,
+    parts: &[&str],
+    capabilities: naga::valid::Capabilities,
+) -> Result<(), WgslError> {
     let source = compose(parts);
     let error = |report| WgslError {
         label: label.to_owned(),
@@ -47,12 +68,9 @@ pub fn check_wgsl(label: &str, parts: &[&str]) -> Result<(), WgslError> {
     };
     let module = naga::front::wgsl::parse_str(&source)
         .map_err(|parse| error(parse.emit_to_string_with_path(&source, label)))?;
-    let info = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
-    )
-    .validate(&module)
-    .map_err(|invalid| error(invalid.emit_to_string_with_path(&source, label)))?;
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+        .validate(&module)
+        .map_err(|invalid| error(invalid.emit_to_string_with_path(&source, label)))?;
     let functions = module
         .functions
         .iter()
