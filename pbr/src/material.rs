@@ -105,6 +105,34 @@ impl Sampling {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    pub share: f32,
+    pub ior: f32,
+    pub thickness: f32,
+    pub depth_color: [f32; 3],
+    pub color_depth: f32,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            share: 1.0,
+            ior: 1.5,
+            thickness: 1.0,
+            depth_color: [1.0; 3],
+            color_depth: f32::INFINITY,
+        }
+    }
+}
+
+impl Glass {
+    fn absorption(&self) -> [f32; 3] {
+        self.depth_color
+            .map(|kept| -kept.clamp(1e-4, 1.0).ln() / self.color_depth.max(1e-4))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MaterialDesc {
     pub program: Option<ProgramId>,
@@ -120,6 +148,7 @@ pub struct MaterialDesc {
     pub double_sided: bool,
     pub coat: f32,
     pub coat_roughness: f32,
+    pub glass: Option<Glass>,
     pub textures: MaterialTextures,
     pub sampling: Sampling,
 }
@@ -140,6 +169,7 @@ impl Default for MaterialDesc {
             double_sided: false,
             coat: 0.0,
             coat_roughness: 0.0,
+            glass: None,
             textures: MaterialTextures::default(),
             sampling: Sampling::default(),
         }
@@ -161,7 +191,11 @@ pub struct GpuMaterial {
     coat: f32,
     coat_roughness: f32,
     program_row: u32,
-    pad: [u32; 3],
+    transmission: f32,
+    ior: f32,
+    thickness: f32,
+    absorption: [f32; 3],
+    pad: u32,
 }
 
 impl MaterialDesc {
@@ -188,6 +222,10 @@ impl MaterialDesc {
         if self.double_sided {
             flags |= FLAG_DOUBLE_SIDED;
         }
+        let glass = self.glass.unwrap_or(Glass {
+            share: 0.0,
+            ..Glass::default()
+        });
         GpuMaterial {
             base_color: self.base_color,
             emissive: self.emissive,
@@ -201,7 +239,11 @@ impl MaterialDesc {
             coat: self.coat.clamp(0.0, 1.0),
             coat_roughness: self.coat_roughness,
             program_row,
-            pad: [0; 3],
+            transmission: glass.share.clamp(0.0, 1.0),
+            ior: glass.ior.max(1.0),
+            thickness: glass.thickness,
+            absorption: glass.absorption(),
+            pad: 0,
         }
     }
 }

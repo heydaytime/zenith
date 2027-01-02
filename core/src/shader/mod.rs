@@ -212,6 +212,14 @@ pub struct FullscreenPipeline<'a> {
 }
 
 pub fn fullscreen_pipeline(gpu: &Gpu, spec: &FullscreenPipeline<'_>) -> RenderPipeline {
+    switched_pipeline(gpu, spec, &[])
+}
+
+pub fn switched_pipeline(
+    gpu: &Gpu,
+    spec: &FullscreenPipeline<'_>,
+    constants: &[(&str, f64)],
+) -> RenderPipeline {
     let targets: Vec<Option<wgpu::ColorTargetState>> = spec
         .formats
         .iter()
@@ -238,7 +246,10 @@ pub fn fullscreen_pipeline(gpu: &Gpu, spec: &FullscreenPipeline<'_>) -> RenderPi
         fragment: Some(wgpu::FragmentState {
             module: spec.module,
             entry_point: Some(spec.fragment_entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
             targets: &targets,
         }),
         multiview_mask: None,

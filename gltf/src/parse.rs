@@ -5,7 +5,7 @@ use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 use zenith_core::glam::{Affine3A, Mat4, Quat, Vec2, Vec3};
 use zenith_core::mesh::{MeshData, Vertex};
 use zenith_core::wgpu;
-use zenith_pbr::material::{AlphaMode, MaterialDesc, Sampling, gltf_tangents};
+use zenith_pbr::material::{AlphaMode, Glass, MaterialDesc, Sampling, gltf_tangents};
 
 use zenith_pbr::Influence;
 
@@ -434,6 +434,7 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
             .map_or(0.0, |value| value as f32)
     };
     let desc = MaterialDesc {
+        glass: glass(material),
         base_color: pbr.base_color_factor(),
         metallic: pbr.metallic_factor(),
         roughness: pbr.roughness_factor(),
@@ -456,6 +457,28 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
         name: material.name().unwrap_or_default().to_owned(),
         desc,
         images: textures.map(|texture| texture.map(|(texture, _)| texture.source().index())),
+    })
+}
+
+fn glass(material: &gltf::Material<'_>) -> Option<Glass> {
+    let number = |extension: &str, key: &str| {
+        let value = material.extension_value(extension)?.get(key)?.as_f64()?;
+        Some(value as f32)
+    };
+    let share = number("KHR_materials_transmission", "transmissionFactor")?;
+    let volume = "KHR_materials_volume";
+    let depth_color = [0, 1, 2].map(|at| {
+        material
+            .extension_value(volume)
+            .and_then(|volume| volume.get("attenuationColor")?.get(at)?.as_f64())
+            .map_or(1.0, |kept| kept as f32)
+    });
+    (share > 0.0).then(|| Glass {
+        share,
+        ior: number("KHR_materials_ior", "ior").unwrap_or(1.5),
+        thickness: number(volume, "thicknessFactor").unwrap_or(0.0),
+        depth_color,
+        color_depth: number(volume, "attenuationDistance").unwrap_or(f32::INFINITY),
     })
 }
 

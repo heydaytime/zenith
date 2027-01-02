@@ -16,6 +16,7 @@ struct Surface {
     alpha_cutoff: f32,
     coat: f32,
     coat_roughness: f32,
+    transmission: f32,
 }
 
 fn dither_cutoff(pixel: vec2f, index: u32) -> f32 {
@@ -79,6 +80,7 @@ fn material_surface(in: MeshOut, front: bool) -> Surface {
     surface.occlusion = 1.0 + material.occlusion_strength * (occlusion_texel - 1.0);
     surface.emissive = emissive_texel * material.emissive * material.emissive_strength + instance_glow;
     surface.alpha_cutoff = coverage_cutoff(material.alpha_cutoff, material.flags, in.clip.xy, in.instance);
+    surface.transmission = material.transmission;
     surface.coat = material.coat;
     surface.coat_roughness = clamp(material.coat_roughness, 0.03, 1.0);
     return program_surface(in, surface);

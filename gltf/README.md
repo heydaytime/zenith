@@ -43,7 +43,8 @@ The number given to `Model::spawn` is a group. `PbrScene::set_group` moves every
 | Skins and animation clips, by name | |
 | The node tree, flattened into places | Cameras and lights |
 | Metal and rough materials with all five textures, and the strength of a glow | Other material extensions |
-| Cut-out and two-sided materials | |
+| Cut-out, see-through and two-sided materials | |
+| A clear coat, and glass with its refraction, thickness and the colour of its depth | |
 | Buffers and pictures in the file, beside it, or as data URIs | |
 
-A material with blended transparency is an error, and so is a file that cannot be read. Each fails with a `GltfError` that names the file and the part.
+Blended transparency becomes `AlphaMode::Dithered`. A file that cannot be read fails with a `GltfError` that names the file and the part.

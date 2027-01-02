@@ -2,6 +2,9 @@
 
 ## Next
 
+- Make glass. Set `MaterialDesc::glass` for a solid that bends light and takes its colour from its depth, or a thin pane, clear or
+  frosted. In a traced scene it shows what is behind it and throws a coloured shadow. In the browser it shows the surroundings
+  alone. `zenith-gltf` reads it from a model.
 - Trace soft shadows, reflections and bounced light in hardware.
   Open a device with `Gpu::request_traced` and set `PbrConfig::trace`. Every light then casts a soft shadow, polished surfaces
   reflect what is outside the picture, and light bounces between surfaces. `PbrScene::tracing` has the settings. It needs a

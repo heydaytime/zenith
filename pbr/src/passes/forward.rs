@@ -5,7 +5,7 @@ use zenith_core::graph::{ColorLoad, Pass, PassCx, PassError, PassIo, ResizeCx, T
 use zenith_core::pipeline::{RenderPipeline, StillCompiling};
 use zenith_core::{Gpu, shader, wgpu};
 
-use super::{MeshPipelineSpec, PbrTargets, draw_batches, program_modules};
+use super::{Features, MeshPipelineSpec, PbrTargets, draw_batches, program_modules, switch};
 use crate::material::Variant;
 use crate::scene::{CAMERA_VIEW, LightingBindings, MaterialLook, PbrScene, PbrWorld};
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,7 +17,7 @@ struct ForwardPipelines {
     layout: wgpu::PipelineLayout,
     modules: Vec<wgpu::ShaderModule>,
     color: wgpu::ColorTargetState,
-    made: HashMap<(MaterialLook, bool), RenderPipeline>,
+    made: HashMap<(MaterialLook, Features), RenderPipeline>,
 }
 
 impl ForwardPipelines {
@@ -41,20 +41,21 @@ impl ForwardPipelines {
                     coated: program > 0,
                     variant,
                 };
-                pipelines.make(gpu, look, false);
+                pipelines.make(gpu, look, Features::default());
             }
         }
         pipelines
     }
 
-    fn make(&mut self, gpu: &Gpu, look: MaterialLook, lamps: bool) {
+    fn make(&mut self, gpu: &Gpu, look: MaterialLook, features: Features) {
+        let [lamps, glass] = features.constants();
         let Self {
             layout,
             modules,
             color,
             made,
         } = self;
-        made.entry((look, lamps)).or_insert_with(|| {
+        made.entry((look, features)).or_insert_with(|| {
             MeshPipelineSpec {
                 label: "pbr.forward",
                 layout,
@@ -67,10 +68,7 @@ impl ForwardPipelines {
                 gpu,
                 &modules[look.program],
                 look.variant,
-                &[
-                    ("COATED", f64::from(u8::from(look.coated))),
-                    ("LAMPS", f64::from(u8::from(lamps))),
-                ],
+                &[switch("COATED", look.coated), lamps, glass],
             )
         });
     }
@@ -78,14 +76,14 @@ impl ForwardPipelines {
     fn get(
         &self,
         look: MaterialLook,
-        lamps: bool,
+        features: Features,
     ) -> Result<&wgpu::RenderPipeline, StillCompiling> {
-        self.made[&(look, lamps)].get().or_else(|_| {
+        self.made[&(look, features)].get().or_else(|_| {
             let simplest = MaterialLook {
                 coated: look.program > 0,
                 ..look
             };
-            self.made[&(simplest, false)].get()
+            self.made[&(simplest, Features::default())].get()
         })
     }
 }
@@ -215,9 +213,9 @@ impl<W: PbrWorld> Pass<W> for ForwardPass {
 
     fn execute(&mut self, cx: &mut PassCx<'_>, world: &W) -> Result<(), PassError> {
         let scene = world.pbr();
-        let lamps = !scene.lamps.is_empty();
+        let features = Features::of(scene);
         for material in &scene.materials {
-            self.pipelines.make(cx.gpu, material.look(), lamps);
+            self.pipelines.make(cx.gpu, material.look(), features);
         }
         let raster = cx.raster()?;
         raster.set_bind_group(1, &scene.geometry_group, &[]);
@@ -236,7 +234,7 @@ impl<W: PbrWorld> Pass<W> for ForwardPass {
         if let Some(group) = scene.rays.as_ref().and_then(|rays| rays.group.as_ref()) {
             raster.set_bind_group(4, group, &[]);
         }
-        let pipeline = |look| self.pipelines.get(look, lamps);
+        let pipeline = |look| self.pipelines.get(look, features);
         draw_batches(raster, scene, CAMERA_VIEW, pipeline, "pbr.forward")?;
         raster.set_pipeline(self.sky.get()?);
         raster.fullscreen();

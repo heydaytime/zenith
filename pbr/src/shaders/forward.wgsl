@@ -175,7 +175,14 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
     let facet = flat_normal * select(-1.0, 1.0, dot(flat_normal, v) > 0.0);
     var shaded: Shaded;
     shaded.diffuse_color = surface.base_color.rgb * (1.0 - surface.metallic);
-    shaded.f0 = mix(vec3f(0.04), surface.base_color.rgb, surface.metallic);
+    var dielectric = 0.04;
+    var clear = 0.0;
+    if (GLASS && surface.transmission > 0.0) {
+        clear = surface.transmission * (1.0 - surface.metallic);
+        shaded.diffuse_color *= 1.0 - surface.transmission;
+        dielectric = fresnel_of(1.0, materials[instance_material(instances[in.instance])].ior);
+    }
+    shaded.f0 = mix(vec3f(dielectric), surface.base_color.rgb, surface.metallic);
     shaded.f90 = clamp(dot(shaded.f0, vec3f(50.0 * 0.33)), 0.0, 1.0);
     shaded.alpha = alpha;
     shaded.perceptual_roughness = sqrt(alpha);
@@ -204,6 +211,11 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
         }
     }
     color += surroundings(shaded, n, surface.geometric_normal, facet, v, in.world, in.clip.xy, surface.occlusion);
+    if (GLASS && clear > 0.0) {
+        let returned = min(mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0) * shaded.energy_compensation, vec3f(1.0));
+        let material = instance_material(instances[in.instance]);
+        color += beyond_glass(material, in.world, n, facet, v, alpha, in.clip.xy) * surface.base_color.rgb * (vec3f(1.0) - returned) * clear;
+    }
     color += surface.emissive;
     return mix(color, fog_color(-v), fog_amount(-v, distance));
 }

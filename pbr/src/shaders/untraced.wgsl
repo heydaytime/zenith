@@ -16,6 +16,14 @@ fn point_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> f32 {
     return 1.0;
 }
 
+fn beyond_glass(material: u32, world: vec3f, n: vec3f, facet: vec3f, v: vec3f, alpha: f32, pixel: vec2f) -> vec3f {
+    let glass = materials[material];
+    let way = select(-v, refract(-v, n, 1.0 / glass.ior), glass.thickness > 0.0);
+    let lod = shading.environment.w * sqrt(alpha);
+    let sky = textureSampleLevel(specular_cube, linear_clamp, rotate_environment(way, shading.rotation), lod).rgb;
+    return sky * shading.environment.y * exp(-glass.absorption * glass.thickness);
+}
+
 fn surroundings(shaded: Shaded, n: vec3f, geometric: vec3f, facet: vec3f, v: vec3f, world: vec3f, pixel: vec2f, occlusion: f32) -> vec3f {
     return image_lighting(shaded, n, geometric, v, occlusion * ambient_occlusion(pixel));
 }

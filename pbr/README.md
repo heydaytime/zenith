@@ -56,6 +56,7 @@ numbers for the matte ones.
 | Materials | `MaterialDesc`: colour, metalness, roughness, glow, with a texture for each. Cut-out and two-sided surfaces |
 | Programs | `PbrScene::add_program` takes WGSL that changes a surface before it is lit: its colour, normal, roughness or glow |
 | Coat | A clear layer over any material, with a roughness of its own |
+| Glass | `MaterialDesc::glass`: a solid that bends light and colours it with depth, or a thin pane |
 | Opacity | `AlphaMode::Dithered` covers a share of the pixels. Averaged over frames it reads as see-through, in any order |
 | Skins | Posed on the graphics card: `add_skin`, `add_joints`, `add_skinned_mesh`, then `set_joints` on each frame |
 | Copies | One draw for a batch. Each copy has its own place, colour, metalness and roughness. 32,768 by default |
@@ -72,6 +73,16 @@ A lamp shines along its own -Z, and `Lamp::new` aims it for you. Its `light` is 
 radiant intensity of a spot. A one-sided panel that gives off `P` watts has a radiance of `P / (π × area)`.
 
 Lamps are plain data. Move, turn or dim one between frames and nothing is allocated. They cast shadows when the scene is traced.
+
+## Glass
+
+Set `MaterialDesc::glass`. `Glass::ior` is how strongly it bends light: 1.5 for window glass, 1.33 for water, 2.4 for diamond.
+White light that has gone `color_depth` units through it is `depth_color`, so a thick piece is darker than a thin one. Close the
+mesh, with its faces outward. For a sheet such as a window, set `thickness` to 0 and one layer of triangles is enough.
+`MaterialDesc::roughness` frosts it, and a base colour stains its surface.
+
+Traced, glass shows what is really behind it and inside it, and its shadow takes its colour. It does not focus light into bright
+patterns. Without tracing it shows only the environment and casts no shadow.
 
 ## Ray tracing
 

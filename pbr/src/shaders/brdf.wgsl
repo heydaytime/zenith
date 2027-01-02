@@ -57,6 +57,18 @@ struct Shaded {
 }
 
 override COATED: bool = true;
+override GLASS: bool = true;
+
+fn fresnel_of(cosine: f32, into: f32) -> f32 {
+    let bent = (1.0 - cosine * cosine) / (into * into);
+    if (bent >= 1.0) {
+        return 1.0;
+    }
+    let beyond = sqrt(1.0 - bent);
+    let across = (cosine - into * beyond) / (cosine + into * beyond);
+    let along = (into * cosine - beyond) / (into * cosine + beyond);
+    return 0.5 * (across * across + along * along);
+}
 
 fn under_coat(shaded: Shaded, base: vec3f, v: vec3f, l: vec3f, alpha: f32) -> vec3f {
     if (!COATED || shaded.coat <= 0.0) {

@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use zenith_core::camera::Camera;
 use zenith_core::glam::{Affine3A, Quat, UVec2, Vec3};
 use zenith_core::mesh::{MeshData, cube, plane, uv_sphere};
-use zenith_pbr::material::MaterialDesc;
+use zenith_pbr::material::{Glass, MaterialDesc};
 use zenith_pbr::{Instance, Lamp, LampShape, PbrError, PbrScene};
 use zenith_rays::{Stage, Studio};
 
@@ -355,4 +355,155 @@ fn a_glowing_ball_lights_the_floor_below_it() {
         0.8 * 3.0 / 4.0 * under_gloss,
         0.015,
     );
+}
+
+fn glassy(roughness: f32, glass: Glass) -> MaterialDesc {
+    MaterialDesc {
+        glass: Some(glass),
+        ..surface(1.0, 0.0, roughness)
+    }
+}
+
+fn panel(across: f32, thick: f32, at: Vec3) -> Affine3A {
+    Affine3A::from_scale_rotation_translation(
+        Vec3::new(across, thick, across) * 0.5,
+        Quat::IDENTITY,
+        at,
+    )
+}
+
+#[test]
+fn clear_glass_vanishes_under_an_even_sky() {
+    let mut studio = Studio::open().unwrap();
+    for (roughness, thickness, height) in [
+        (0.0, 1.0, 0.0),
+        (0.0, 1.0, 0.7),
+        (0.3, 1.0, 0.4),
+        (0.0, 0.0, 0.7),
+    ] {
+        let mut scene = bare(&studio, true, |_| Vec3::ONE);
+        let glass = Glass {
+            thickness,
+            ..Glass::default()
+        };
+        let ball = uv_sphere(1.0, 256, 128);
+        let look = glassy(roughness, glass);
+        put(&studio, &mut scene, &ball, look, Affine3A::IDENTITY).unwrap();
+        let eye = Vec3::new(0.0, height, 5.0);
+        let mut stage = studio.stage(scene, close_up(eye, Vec3::Y * height));
+        let seen = studio.shoot(&mut stage, SIZE, 32).unwrap().mean().x;
+        let what = format!("roughness {roughness}, thickness {thickness}, height {height}");
+        near(&what, seen, 1.0, 0.02);
+    }
+}
+
+#[test]
+fn glass_takes_its_color_from_its_depth() {
+    let mut studio = Studio::open().unwrap();
+    let mut scene = bare(&studio, true, dark);
+    let glow = MaterialDesc {
+        emissive: [1.0; 3],
+        emissive_strength: 2.0,
+        ..surface(0.0, 0.0, 1.0)
+    };
+    put(
+        &studio,
+        &mut scene,
+        &cube(1.0),
+        glow,
+        panel(9.0, 0.1, Vec3::Y * -2.0),
+    )
+    .unwrap();
+    let glass = Glass {
+        depth_color: [0.9, 0.5, 0.2],
+        color_depth: 1.0,
+        ..Glass::default()
+    };
+    let slab = panel(4.0, 2.0, Vec3::ZERO);
+    put(&studio, &mut scene, &cube(1.0), glassy(0.0, glass), slab).unwrap();
+    let mut stage = studio.stage(scene, close_up(Vec3::Y * 6.0, Vec3::ZERO));
+    let seen = studio.shoot(&mut stage, SIZE, 64).unwrap().mean();
+    for (what, got, kept) in [
+        ("red", seen.x, 0.9_f32),
+        ("green", seen.y, 0.5),
+        ("blue", seen.z, 0.2),
+    ] {
+        let (lost, kept) = (0.04, kept * kept);
+        let want = 2.0 * (1.0 - lost) * (1.0 - lost) * kept / (1.0 - lost * lost * kept * kept);
+        near(what, got, want, 0.02);
+    }
+}
+
+#[test]
+fn a_glass_ball_turns_the_view_upside_down() {
+    let mut studio = Studio::open().unwrap();
+    let mut scene = bare(&studio, true, dark);
+    for (color, height) in [([1.0, 0.0, 0.0], 5.0), ([0.0, 0.0, 1.0], -5.0)] {
+        let glow = MaterialDesc {
+            emissive: color,
+            ..surface(0.0, 0.0, 1.0)
+        };
+        let wall = Affine3A::from_scale_rotation_translation(
+            Vec3::new(10.0, 5.0, 0.1),
+            Quat::IDENTITY,
+            Vec3::new(0.0, height, -6.0),
+        );
+        put(&studio, &mut scene, &cube(1.0), glow, wall).unwrap();
+    }
+    let ball = uv_sphere(1.0, 256, 128);
+    let look = glassy(0.0, Glass::default());
+    put(&studio, &mut scene, &ball, look, Affine3A::IDENTITY).unwrap();
+    let eye = Vec3::new(0.0, 0.5, 8.0);
+    let mut stage = studio.stage(scene, close_up(eye, Vec3::Y * 0.5));
+    let seen = studio.shoot(&mut stage, SIZE, 32).unwrap().mean();
+    println!("looking above the middle: {seen}");
+    assert!(seen.z > 0.85 && seen.x < 0.1, "{seen}");
+}
+
+#[test]
+fn colored_glass_throws_a_colored_shadow() {
+    let mut studio = Studio::open().unwrap();
+    let mut light = [None, Some(0.0), Some(1.0)].map(|pane| {
+        let mut scene = bare(&studio, true, dark);
+        scene.tracing.bounce = false;
+        scene.sun.illuminance = 3.0;
+        scene.sun.direction = Vec3::Y;
+        let floor = surface(0.8, 0.0, 1.0);
+        put(
+            &studio,
+            &mut scene,
+            &plane(40.0, 1),
+            floor,
+            Affine3A::IDENTITY,
+        )
+        .unwrap();
+        if let Some(thickness) = pane {
+            let glass = Glass {
+                thickness,
+                depth_color: [0.8, 0.4, 0.1],
+                color_depth: 0.5,
+                ..Glass::default()
+            };
+            let (mesh, at) = if thickness > 0.0 {
+                (cube(1.0), panel(4.0, 0.5, Vec3::Y * 2.0))
+            } else {
+                (plane(4.0, 1), Affine3A::from_translation(Vec3::Y * 2.0))
+            };
+            let look = MaterialDesc {
+                base_color: [1.0, 0.5, 0.25, 1.0],
+                ..glassy(0.0, glass)
+            };
+            put(&studio, &mut scene, &mesh, look, at).unwrap();
+        }
+        let mut stage = studio.stage(scene, close_up(Vec3::new(-5.0, 2.0, 0.0), Vec3::ZERO));
+        studio.shoot(&mut stage, SIZE, 16).unwrap().mean()
+    });
+    let open = light[0];
+    light[1] /= open;
+    light[2] /= open;
+    let pane = 0.96 / 1.04;
+    near("thin red", light[1].x, pane, 0.01);
+    near("thin blue", light[1].z, 0.25 * pane, 0.01);
+    near("solid red", light[2].x, 0.8 * 0.96 * 0.96, 0.01);
+    near("solid blue", light[2].z, 0.1 * 0.25 * 0.96 * 0.96, 0.01);
 }

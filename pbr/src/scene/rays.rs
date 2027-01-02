@@ -29,7 +29,7 @@ impl Solid {
             vertex_count: mesh.vertex_count,
             index_format: Some(wgpu::IndexFormat::Uint32),
             index_count: Some(mesh.index_count),
-            flags: wgpu::AccelerationStructureGeometryFlags::empty(),
+            flags: wgpu::AccelerationStructureGeometryFlags::NO_DUPLICATE_ANY_HIT_INVOCATION,
         };
         let blas = gpu.device.create_blas(
             &wgpu::CreateBlasDescriptor {

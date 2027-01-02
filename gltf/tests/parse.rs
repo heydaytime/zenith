@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use zenith_core::glam::Vec3;
 use zenith_gltf::{GltfError, ImageSource, ModelData, parse_document, resolve_buffers};
+use zenith_pbr::material::Glass;
 
 const TRIANGLE: &str = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA=";
 
@@ -145,4 +146,32 @@ fn damaged_helmet_parses_into_one_textured_primitive() -> Result<(), Box<dyn std
         );
     }
     Ok(())
+}
+
+#[test]
+fn glass_keeps_its_refraction_and_the_color_of_its_depth() {
+    let bottle = r#"{"extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_ior": {"ior": 1.4}, "KHR_materials_volume": {"thicknessFactor": 0.2, "attenuationDistance": 3, "attenuationColor": [0.5, 1, 0.25]}}}"#;
+    let pane = r#"{"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}}"#;
+    let used = r#""KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume""#;
+    let read = |material| {
+        let json = document(material, used, MIRRORED).replace(
+            &format!(r#""extensionsRequired": [{used}]"#),
+            r#""extensionsRequired": []"#,
+        );
+        build(&json).unwrap().materials[0].desc.glass
+    };
+    assert_eq!(
+        read(bottle),
+        Some(Glass {
+            share: 0.9,
+            ior: 1.4,
+            thickness: 0.2,
+            depth_color: [0.5, 1.0, 0.25],
+            color_depth: 3.0,
+        })
+    );
+    let pane = read(pane).unwrap();
+    assert_eq!((pane.ior, pane.thickness), (1.5, 0.0));
+    assert!(pane.color_depth.is_infinite());
+    assert_eq!(read("{}"), None);
 }

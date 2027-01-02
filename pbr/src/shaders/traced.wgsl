@@ -4,6 +4,7 @@ const RAY_ANY: u32 = 0x4u;
 const CASTS: u32 = 1u;
 const SEEN: u32 = 2u;
 const ENDLESS: f32 = 1.0e5;
+const GLASS_TURNS: u32 = 12u;
 const GATHER_TAPS: u32 = 8u;
 const GATHER_REACH: f32 = 0.008;
 
@@ -103,41 +104,72 @@ fn let_through(slot: u32, primitive: u32, bary: vec2f, dice: f32) -> bool {
     return alpha < select(materials[material].alpha_cutoff, max(dice, 1e-4), dithered);
 }
 
-fn shadowed(origin: vec3f, direction: vec3f, limit: f32, dice: f32) -> bool {
+fn world_normal(turned: mat4x3f, normal: vec3f) -> vec3f {
+    return normalize(vec3f(dot(turned[0], normal), dot(turned[1], normal), dot(turned[2], normal)));
+}
+
+fn light_past(origin: vec3f, direction: vec3f, limit: f32, dice: f32) -> vec3f {
     var query: ray_query;
+    var kept = vec3f(1.0);
+    var crossed = vec3f(0.0);
     rayQueryInitialize(&query, world_rays, RayDesc(RAY_ANY, CASTS, 0.0, limit, origin, direction));
     while (rayQueryProceed(&query)) {
         let maybe = rayQueryGetCandidateIntersection(&query);
-        if (!let_through(maybe.instance_custom_data, maybe.primitive_index, maybe.barycentrics, dice)) {
+        let slot = maybe.instance_custom_data;
+        if (GLASS) {
+            let material = instances[slot].ids & 0xffffu;
+            let clear = materials[material].transmission;
+            if (clear > 0.0) {
+                let corner = triangle_at(slot, maybe.primitive_index, maybe.barycentrics);
+                let cosine = abs(dot(world_normal(maybe.world_to_object, corner.normal), direction));
+                let lost = fresnel_of(cosine, materials[material].ior);
+                let thin = materials[material].thickness <= 0.0;
+                if (thin || maybe.front_face) {
+                    kept *= tint_at(slot, corner, 0.0).rgb * clear;
+                }
+                kept *= select(1.0 - lost, (1.0 - lost) / (1.0 + lost), thin);
+                if (!thin) {
+                    crossed += materials[material].absorption * select(maybe.t, -maybe.t, maybe.front_face);
+                }
+                continue;
+            }
+        }
+        if (!let_through(slot, maybe.primitive_index, maybe.barycentrics, dice)) {
             rayQueryConfirmIntersection(&query);
         }
     }
-    return rayQueryGetCommittedIntersection(&query).kind != RAY_QUERY_INTERSECTION_NONE;
+    if (rayQueryGetCommittedIntersection(&query).kind != RAY_QUERY_INTERSECTION_NONE) {
+        return vec3f(0.0);
+    }
+    if (!GLASS) {
+        return vec3f(1.0);
+    }
+    return kept * exp(-max(crossed, vec3f(0.0)));
 }
 
-fn open_toward(world: vec3f, facet: vec3f, aim: vec3f, dice: f32) -> f32 {
+fn open_toward(world: vec3f, facet: vec3f, aim: vec3f, dice: f32) -> vec3f {
     let origin = lifted(world, facet);
     let way = aim - origin;
     let far = length(way);
     if (dot(way, facet) <= 0.0) {
-        return 1.0;
+        return vec3f(1.0);
     }
-    return select(1.0, 0.0, shadowed(origin, way / far, far * 0.9995, dice));
+    return light_past(origin, way / far, far * 0.9995, dice);
 }
 
-fn sun_open(world: vec3f, geometric: vec3f, facet: vec3f, n_dot_l: f32, view_depth: f32, pixel: vec2f) -> f32 {
+fn sun_open(world: vec3f, geometric: vec3f, facet: vec3f, n_dot_l: f32, view_depth: f32, pixel: vec2f) -> vec3f {
     if (shading.sun_direction.w < 0.5) {
-        return 1.0;
+        return vec3f(1.0);
     }
     let u = pair(pixel, 1u);
     let wide = on_disc(u) * shading.trace.x;
     let way = normalize(beside(shading.sun_direction.xyz) * vec3f(wide, 1.0));
-    return select(1.0, 0.0, shadowed(lifted(world, facet), way, ENDLESS, u.x));
+    return light_past(lifted(world, facet), way, ENDLESS, u.x);
 }
 
-fn lamp_open_from(index: u32, world: vec3f, facet: vec3f, u: vec2f) -> f32 {
+fn lamp_open_from(index: u32, world: vec3f, facet: vec3f, u: vec2f) -> vec3f {
     if ((lamps[index].kind & LAMP_SHADOWS) == 0u) {
-        return 1.0;
+        return vec3f(1.0);
     }
     let shape = lamp_shape(index);
     let round = on_disc(u);
@@ -151,11 +183,11 @@ fn lamp_open_from(index: u32, world: vec3f, facet: vec3f, u: vec2f) -> f32 {
     return open_toward(world, facet, aim, u.x);
 }
 
-fn lamp_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> f32 {
+fn lamp_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> vec3f {
     return lamp_open_from(index, world, facet, pair(pixel, 16u + index));
 }
 
-fn point_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> f32 {
+fn point_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> vec3f {
     let u = pair(pixel, 2u);
     let center = lights[index].position;
     let aim = center + beside(normalize(center - world)) * vec3f(on_disc(u) * lights[index].source_radius, 0.0);
@@ -175,6 +207,8 @@ fn sky_toward(direction: vec3f) -> vec3f {
 struct Seen {
     light: vec3f,
     hit: bool,
+    way: vec3f,
+    kept: vec3f,
 }
 
 fn light_found(at: vec3f, n: vec3f, pixel: vec2f, salt: u32) -> vec3f {
@@ -200,52 +234,25 @@ fn light_found(at: vec3f, n: vec3f, pixel: vec2f, salt: u32) -> vec3f {
     var found = vec3f(0.0);
     let weight = luminance(chosen);
     if (weight > 0.0) {
-        var open = 1.0;
+        var open = vec3f(1.0);
         if (picked > 0u) {
             open = lamp_open_from(picked - 1u, at, n, pair(pixel, salt + 1u));
         } else if (shading.sun_direction.w > 0.5) {
-            open = select(1.0, 0.0, shadowed(lifted(at, n), l, ENDLESS, dice.y));
+            open = light_past(lifted(at, n), l, ENDLESS, dice.y);
         }
         found = chosen * (open * weights / weight);
     }
     let u = pair(pixel, salt + 2u);
     let round = on_disc(u);
     let way = beside(n) * vec3f(round, sqrt(max(1.0 - u.x, 0.0)));
-    if (!shadowed(lifted(at, n), way, ENDLESS, dice.y)) {
-        found += sky_toward(way);
+    let open = light_past(lifted(at, n), way, ENDLESS, dice.y);
+    if (any(open > vec3f(0.0))) {
+        found += sky_toward(way) * open;
     }
     return found;
 }
 
-fn look(origin: vec3f, direction: vec3f, lod: f32, pixel: vec2f, salt: u32) -> Seen {
-    var query: ray_query;
-    rayQueryInitialize(&query, world_rays, RayDesc(0u, SEEN, 0.0, ENDLESS, origin, direction));
-    while (rayQueryProceed(&query)) {
-        let maybe = rayQueryGetCandidateIntersection(&query);
-        if (!let_through(maybe.instance_custom_data, maybe.primitive_index, maybe.barycentrics, chance(pixel, salt))) {
-            rayQueryConfirmIntersection(&query);
-        }
-    }
-    let hit = rayQueryGetCommittedIntersection(&query);
-    if (hit.kind == RAY_QUERY_INTERSECTION_NONE) {
-        return Seen(vec3f(0.0), false);
-    }
-    let slot = hit.instance_custom_data;
-    let material = instances[slot].ids & 0xffffu;
-    let corner = triangle_at(slot, hit.primitive_index, hit.barycentrics);
-    let turned = hit.world_to_object;
-    var n = normalize(vec3f(dot(turned[0], corner.normal), dot(turned[1], corner.normal), dot(turned[2], corner.normal)));
-    n = select(n, -n, dot(n, direction) > 0.0);
-    let color = tint_at(slot, corner, lod).rgb;
-    let glow_texel = textureSampleLevel(material_maps[material * 2u + 1u], linear_repeat, corner.uv, lod).rgb;
-    let glow = glow_texel * materials[material].emissive * materials[material].emissive_strength
-        + unpack_srgb(instances[slot].emissive).rgb * unpack2x16float(instances[slot].surface).y;
-    let at = origin + direction * hit.t;
-    let light = color * light_found(at, n, pixel, salt + 1u) + glow;
-    return Seen(light * min(1.0, shading.trace.y / max(luminance(light), 1e-6)), true);
-}
-
-fn mirrored(n: vec3f, v: vec3f, alpha: f32, u: vec2f) -> vec3f {
+fn tilted(n: vec3f, v: vec3f, alpha: f32, u: vec2f) -> vec3f {
     let into = surface_frame(n, v);
     let eye = into * v;
     let stretched = normalize(vec3f(alpha * eye.xy, eye.z));
@@ -253,20 +260,112 @@ fn mirrored(n: vec3f, v: vec3f, alpha: f32, u: vec2f) -> vec3f {
     let z = (1.0 - u.y) * (1.0 + stretched.z) - stretched.z;
     let sin_theta = sqrt(clamp(1.0 - z * z, 0.0, 1.0));
     let cap = vec3f(sin_theta * cos(round), sin_theta * sin(round), z) + stretched;
-    let h = normalize(vec3f(alpha * cap.xy, max(cap.z, 1e-6)));
-    return transpose(into) * reflect(-eye, h);
+    return transpose(into) * normalize(vec3f(alpha * cap.xy, max(cap.z, 1e-6)));
 }
 
-fn reflection(world: vec3f, n: vec3f, facet: vec3f, v: vec3f, alpha: f32, pixel: vec2f, salt: u32) -> vec3f {
-    var way = mirrored(n, v, alpha, pair(pixel, salt));
-    way -= facet * (2.0 * min(dot(way, facet), 0.0));
-    let roughness = sqrt(alpha);
-    let seen = look(lifted(world, facet), way, 1.0 + 5.0 * roughness, pixel, salt + 1u);
+fn beyond_side(way: vec3f, side: vec3f) -> vec3f {
+    return way - side * (2.0 * min(dot(way, side), 0.0));
+}
+
+fn look(origin: vec3f, direction: vec3f, inside: vec3f, lod: f32, pixel: vec2f, salt: u32) -> Seen {
+    var from_here = origin;
+    var seen = Seen(vec3f(0.0), false, direction, vec3f(1.0));
+    var medium = inside;
+    for (var turn = 0u; turn < select(1u, GLASS_TURNS, GLASS); turn++) {
+        var query: ray_query;
+        rayQueryInitialize(&query, world_rays, RayDesc(0u, SEEN, 0.0, ENDLESS, from_here, seen.way));
+        while (rayQueryProceed(&query)) {
+            let maybe = rayQueryGetCandidateIntersection(&query);
+            if (!let_through(maybe.instance_custom_data, maybe.primitive_index, maybe.barycentrics, chance(pixel, salt))) {
+                rayQueryConfirmIntersection(&query);
+            }
+        }
+        let hit = rayQueryGetCommittedIntersection(&query);
+        if (hit.kind == RAY_QUERY_INTERSECTION_NONE) {
+            return seen;
+        }
+        let slot = hit.instance_custom_data;
+        let material = instances[slot].ids & 0xffffu;
+        let corner = triangle_at(slot, hit.primitive_index, hit.barycentrics);
+        var n = world_normal(hit.world_to_object, corner.normal);
+        let at = from_here + seen.way * hit.t;
+        if (GLASS) {
+            let glass = materials[material];
+            let solid = glass.thickness > 0.0;
+            let leaving = solid && !hit.front_face;
+            seen.kept *= exp(-select(medium, glass.absorption, leaving) * hit.t);
+            let dice = pair(pixel, 64u + salt * 64u + turn * 2u);
+            if (glass.transmission > 0.0 && (glass.transmission >= 1.0 || dice.y < glass.transmission)) {
+                n = select(n, -n, !hit.front_face);
+                n = normalize(n - seen.way * max(dot(n, seen.way) + 1e-3, 0.0));
+                let alpha = glass.roughness * glass.roughness;
+                var h = n;
+                if (alpha > 1e-3) {
+                    h = tilted(n, -seen.way, alpha, pair(pixel, 65u + salt * 64u + turn * 2u));
+                }
+                let into = select(glass.ior, 1.0 / glass.ior, leaving);
+                var returned = fresnel_of(clamp(-dot(seen.way, h), 0.0, 1.0), into);
+                returned = select(2.0 * returned / (1.0 + returned), returned, solid);
+                let back = reflect(seen.way, h);
+                if (dice.x < returned) {
+                    seen.way = beyond_side(back, n);
+                    from_here = lifted(at, n);
+                    continue;
+                }
+                if (solid) {
+                    seen.way = beyond_side(refract(seen.way, h, 1.0 / into), -n);
+                    medium = select(glass.absorption, vec3f(0.0), leaving);
+                } else {
+                    seen.way = beyond_side(back - n * (2.0 * dot(back, n)), -n);
+                }
+                if (!leaving) {
+                    seen.kept *= tint_at(slot, corner, lod).rgb;
+                }
+                from_here = lifted(at, -n);
+                continue;
+            }
+        }
+        n = select(n, -n, dot(n, seen.way) > 0.0);
+        let color = tint_at(slot, corner, lod).rgb;
+        let glow_texel = textureSampleLevel(material_maps[material * 2u + 1u], linear_repeat, corner.uv, lod).rgb;
+        let glow = glow_texel * materials[material].emissive * materials[material].emissive_strength
+            + unpack_srgb(instances[slot].emissive).rgb * unpack2x16float(instances[slot].surface).y;
+        let light = (color * light_found(at, n, pixel, salt + 1u) + glow) * seen.kept;
+        seen.light = light * min(1.0, shading.trace.y / max(luminance(light), 1e-6));
+        seen.hit = true;
+        return seen;
+    }
+    return seen;
+}
+
+fn seen_or_sky(seen: Seen, lod: f32) -> vec3f {
     if (seen.hit) {
         return seen.light;
     }
-    let lod = shading.environment.w * roughness * 0.5;
-    return textureSampleLevel(specular_cube, linear_clamp, rotate_environment(way, shading.rotation), lod).rgb * shading.environment.y;
+    let sky = textureSampleLevel(specular_cube, linear_clamp, rotate_environment(seen.way, shading.rotation), lod).rgb;
+    return sky * seen.kept * shading.environment.y;
+}
+
+fn reflection(world: vec3f, n: vec3f, facet: vec3f, v: vec3f, alpha: f32, pixel: vec2f, salt: u32) -> vec3f {
+    let way = beyond_side(reflect(-v, tilted(n, v, alpha, pair(pixel, salt))), facet);
+    let roughness = sqrt(alpha);
+    let seen = look(lifted(world, facet), way, vec3f(0.0), 1.0 + 5.0 * roughness, pixel, salt + 1u);
+    return seen_or_sky(seen, shading.environment.w * roughness * 0.5);
+}
+
+fn beyond_glass(material: u32, world: vec3f, n: vec3f, facet: vec3f, v: vec3f, alpha: f32, pixel: vec2f) -> vec3f {
+    let glass = materials[material];
+    let h = tilted(n, v, alpha, pair(pixel, 48u));
+    let roughness = sqrt(alpha);
+    var way = refract(-v, h, 1.0 / glass.ior);
+    var inside = glass.absorption;
+    if (glass.thickness <= 0.0) {
+        let back = reflect(-v, h);
+        way = back - n * (2.0 * dot(back, n));
+        inside = vec3f(0.0);
+    }
+    let seen = look(lifted(world, -facet), beyond_side(way, -facet), inside, 5.0 * roughness, pixel, 49u);
+    return seen_or_sky(seen, shading.environment.w * roughness * 0.5);
 }
 
 fn bounce_offset() -> vec2i {
@@ -283,9 +382,12 @@ fn world_at(pixel: vec2f, depth: f32) -> vec3f {
 fn bounce_ray(world: vec3f, n: vec3f, facet: vec3f, pixel: vec2f) -> Seen {
     let u = pair(pixel, 3u);
     var way = beside(n) * vec3f(on_disc(u), sqrt(max(1.0 - u.x, 0.0)));
-    way -= facet * (2.0 * min(dot(way, facet), 0.0));
-    let seen = look(lifted(world, facet), way, 5.0, pixel, 4u);
-    return Seen(select(sky_toward(way), seen.light, seen.hit), seen.hit);
+    way = beyond_side(way, facet);
+    var seen = look(lifted(world, facet), way, vec3f(0.0), 5.0, pixel, 4u);
+    if (!seen.hit) {
+        seen.light = sky_toward(seen.way) * seen.kept;
+    }
+    return seen;
 }
 
 struct Gathered {

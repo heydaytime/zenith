@@ -207,6 +207,10 @@ impl MaterialLook {
 }
 
 impl MaterialSlot {
+    pub(crate) fn is_glass(&self) -> bool {
+        self.desc.glass.is_some()
+    }
+
     pub(crate) fn look(&self) -> MaterialLook {
         let program = self
             .desc
@@ -586,7 +590,8 @@ impl PbrScene {
         }
         self.write_material(gpu, material.0, slot.row, &desc);
         let slot = &mut self.materials[material.0 as usize];
-        self.geometry.moved |= slot.variant.masked != desc.masked();
+        self.geometry.moved |=
+            slot.variant.masked != desc.masked() || slot.is_glass() != desc.glass.is_some();
         slot.variant = Variant::of(&desc);
         slot.desc = desc;
         slot.group = None;
@@ -715,7 +720,8 @@ impl PbrScene {
         if std::mem::take(&mut self.geometry.moved) {
             let materials = &self.materials;
             rays.place(gpu, &self.geometry, |material| {
-                materials[material as usize].variant.masked
+                let slot = &materials[material as usize];
+                slot.variant.masked || slot.is_glass()
             });
         }
     }

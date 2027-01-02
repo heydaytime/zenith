@@ -27,9 +27,11 @@ struct Material {
     coat: f32,
     coat_roughness: f32,
     program_row: u32,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    transmission: f32,
+    ior: f32,
+    thickness: f32,
+    absorption: vec3f,
+    pad: u32,
 }
 
 const FLAG_NORMAL_MAP: u32 = 1u;

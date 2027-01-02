@@ -29,7 +29,7 @@ use zenith_core::{Gpu, shader, wgpu};
 use zenith_post::{AoInputs, AoOutput, AoSettings, Getter, Gtao};
 
 use crate::material::Variant;
-use crate::scene::{MaterialLook, PbrScene, PbrWorld};
+use crate::scene::{CAMERA_VIEW, MaterialLook, MaterialSlot, PbrScene, PbrWorld};
 use crate::shaders::{NO_PROGRAM, with_program};
 
 pub const NORMALS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -179,6 +179,29 @@ fn add_bounce<W>(_: &mut Graph<W>, _: &Gpu, _: &PbrScene, _: PbrTargets) -> Opti
     None
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Features {
+    lamps: bool,
+    glass: bool,
+}
+
+impl Features {
+    pub(crate) fn of(scene: &PbrScene) -> Self {
+        Self {
+            lamps: !scene.lamps.is_empty(),
+            glass: scene.materials.iter().any(MaterialSlot::is_glass),
+        }
+    }
+
+    pub(crate) fn constants(self) -> [(&'static str, f64); 2] {
+        [switch("LAMPS", self.lamps), switch("GLASS", self.glass)]
+    }
+}
+
+pub(crate) fn switch(name: &'static str, on: bool) -> (&'static str, f64) {
+    (name, f64::from(u8::from(on)))
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct MeshPipelineSpec<'a> {
     pub label: &'a str,
@@ -284,6 +307,9 @@ pub(crate) fn draw_batches<'a>(
             continue;
         }
         let slot = &scene.materials[batch.material.0 as usize];
+        if view != CAMERA_VIEW && slot.is_glass() {
+            continue;
+        }
         let look = slot.look();
         if bound_look != Some(look) {
             raster.set_pipeline(pipeline(look)?);

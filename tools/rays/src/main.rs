@@ -4,7 +4,7 @@ use zenith_core::camera::Camera;
 use zenith_core::glam::{Affine3A, Quat, UVec2, Vec3};
 use zenith_core::mesh::{MeshData, TorusKnot, cube, plane, torus_knot, uv_sphere};
 use zenith_headless::HeadlessError;
-use zenith_pbr::material::MaterialDesc;
+use zenith_pbr::material::{Glass, MaterialDesc};
 use zenith_pbr::{Influence, Instance, JointsId, Lamp, LampShape, PbrConfig, PbrScene, Sun};
 use zenith_rays::{Stage, Studio, StudioError};
 
@@ -46,7 +46,7 @@ fn place(
     Ok(())
 }
 
-fn gallery(studio: &Studio, trace: bool) -> Result<Stage, Failure> {
+fn gallery(studio: &Studio, trace: bool, glazed: bool) -> Result<Stage, Failure> {
     let mut scene = studio.scene(trace, |way| {
         Vec3::new(0.05, 0.07, 0.11) * (0.5 + 0.5 * way.y.max(0.0))
     });
@@ -141,6 +141,51 @@ fn gallery(studio: &Studio, trace: bool) -> Result<Stage, Failure> {
     };
     let tube = slab(Vec3::new(0.09, 2.6, 0.09), Vec3::new(4.4, 1.3, -2.6));
     place(studio, &mut scene, &block, glow, &[tube])?;
+    if glazed {
+        let clear = MaterialDesc {
+            glass: Some(Glass::default()),
+            ..paint([1.0; 3], 0.0, 0.03)
+        };
+        place(
+            studio,
+            &mut scene,
+            &uv_sphere(1.0, 192, 96),
+            clear,
+            &[Affine3A::from_scale_rotation_translation(
+                Vec3::splat(0.62),
+                Quat::IDENTITY,
+                Vec3::new(-0.75, 0.62, 2.9),
+            )],
+        )?;
+        let green = MaterialDesc {
+            glass: Some(Glass {
+                depth_color: [0.15, 0.75, 0.45],
+                color_depth: 0.8,
+                ..Glass::default()
+            }),
+            ..paint([1.0; 3], 0.0, 0.03)
+        };
+        place(
+            studio,
+            &mut scene,
+            &block,
+            green,
+            &[Affine3A::from_scale_rotation_translation(
+                Vec3::new(0.34, 0.6, 0.34),
+                Quat::from_rotation_y(0.6),
+                Vec3::new(0.85, 0.601, 2.5),
+            )],
+        )?;
+        let frosted = MaterialDesc {
+            glass: Some(Glass {
+                thickness: 0.0,
+                ..Glass::default()
+            }),
+            ..paint([0.95, 0.97, 1.0], 0.0, 0.35)
+        };
+        let pane = slab(Vec3::new(1.5, 2.2, 0.02), Vec3::new(3.3, 1.1, 1.9));
+        place(studio, &mut scene, &block, frosted, &[pane])?;
+    }
     scene.sun = Sun {
         illuminance: 0.0,
         ..Sun::default()
@@ -242,12 +287,14 @@ fn main() -> Result<(), Failure> {
         let each = picture.took.as_secs_f64() * 1000.0 / 32.0;
         println!("600 skinned parts, moving {moving}: {each:.2} ms each");
     }
-    for (name, trace, bounce) in [
-        ("plain", false, false),
-        ("shadows", true, false),
-        ("traced", true, true),
+    for (name, trace, bounce, glazed) in [
+        ("plain", false, false, false),
+        ("shadows", true, false, false),
+        ("traced", true, true, false),
+        ("glass", true, true, true),
+        ("glass-plain", false, false, true),
     ] {
-        let mut stage = gallery(&studio, trace)?;
+        let mut stage = gallery(&studio, trace, glazed)?;
         stage.world.scene.tracing.bounce = bounce;
         for samples in [16, 64] {
             let picture = studio.shoot(&mut stage, SIZE, samples)?;

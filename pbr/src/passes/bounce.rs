@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use zenith_core::graph::{ColorLoad, Pass, PassCx, PassError, PassIo, ResizeCx, TargetId};
 use zenith_core::pipeline::RenderPipeline;
 use zenith_core::shader::{self, FullscreenPipeline};
 use zenith_core::{Gpu, wgpu};
 
-use super::PbrTargets;
+use super::{Features, PbrTargets};
 use crate::layouts::{entry, texture_entry};
 use crate::scene::{PbrScene, PbrWorld};
 use crate::shaders::{BOUNCE, NO_PROGRAM, traced_parts, with_program};
@@ -17,7 +19,9 @@ pub struct BouncePass {
     found: Option<TargetId>,
     output: TargetId,
     layout: wgpu::BindGroupLayout,
-    pipeline: RenderPipeline,
+    pipeline_layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
+    made: HashMap<Features, RenderPipeline>,
     group: Option<wgpu::BindGroup>,
 }
 
@@ -30,9 +34,9 @@ impl BouncePass {
         found: Option<TargetId>,
         output: TargetId,
     ) -> Self {
-        let (name, fragment_entry) = match found {
-            None => ("pbr.bounce", "fs_bounce"),
-            Some(_) => ("pbr.bounce.settle", "fs_settle"),
+        let name = match found {
+            None => "pbr.bounce",
+            Some(_) => "pbr.bounce.settle",
         };
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let flat = wgpu::TextureViewDimension::D2;
@@ -62,24 +66,15 @@ impl BouncePass {
             "pbr.bounce",
             &with_program(&traced_parts(BOUNCE), NO_PROGRAM),
         );
-        let pipeline = shader::fullscreen_pipeline(
-            gpu,
-            &FullscreenPipeline {
-                label: name,
-                layout: &pipeline_layout,
-                module: &module,
-                fragment_entry,
-                formats: &[BOUNCE_FORMAT],
-                blend: None,
-            },
-        );
         Self {
             name,
             inputs,
             found,
             output,
             layout,
-            pipeline,
+            pipeline_layout,
+            module,
+            made: HashMap::new(),
             group: None,
         }
     }
@@ -123,8 +118,27 @@ impl<W: PbrWorld> Pass<W> for BouncePass {
         let (Some(group), Some(rays)) = (&self.group, rays) else {
             return Err(cx.fail("executed before the scene was prepared"));
         };
+        let features = Features::of(scene);
+        let pipeline = self.made.entry(features).or_insert_with(|| {
+            shader::switched_pipeline(
+                cx.gpu,
+                &FullscreenPipeline {
+                    label: self.name,
+                    layout: &self.pipeline_layout,
+                    module: &self.module,
+                    fragment_entry: if self.found.is_some() {
+                        "fs_settle"
+                    } else {
+                        "fs_bounce"
+                    },
+                    formats: &[BOUNCE_FORMAT],
+                    blend: None,
+                },
+                &features.constants(),
+            )
+        });
         let raster = cx.raster()?;
-        raster.set_pipeline(self.pipeline.get()?);
+        raster.set_pipeline(pipeline.get()?);
         raster.set_bind_group(1, &scene.geometry_group, &[]);
         raster.set_bind_group(2, group, &[]);
         raster.set_bind_group(3, &scene.lighting_group, &[]);
