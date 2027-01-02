@@ -76,7 +76,7 @@ fn material_surface(in: MeshOut, front: bool) -> Surface {
     let tint = unpack_srgb(instance.base_color);
     let instance_surface = unpack4x8unorm(instance.surface);
     let instance_glow = unpack_srgb(instance.emissive).rgb * unpack2x16float(instance.surface).y;
-    var toward_eye = front;
+    var toward_eye = front != MIRRORED;
     if (BY_NORMALS) {
         let facet = cross(dpdx(in.world), dpdy(in.world));
         toward_eye = dot(facet, frame.position.xyz - in.world) * dot(facet, in.normal) >= 0.0;

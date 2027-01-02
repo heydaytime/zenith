@@ -6,6 +6,7 @@ use zenith_core::{Gpu, wgpu};
 use crate::cascades::CASCADES;
 use crate::cull::Frustum;
 use crate::error::PbrError;
+use crate::material::Hand;
 use crate::pack::{Sphere, affine_rows, f16_bits, max_scale, pack_unorm4, srgb_encode, unorm8};
 
 pub const VIEWS: usize = 1 + CASCADES;
@@ -39,6 +40,7 @@ pub struct Batch {
     pub shadows: bool,
     pub seen: bool,
     pub drawn: bool,
+    pub hand: Hand,
 }
 
 #[repr(C)]
@@ -311,6 +313,7 @@ impl Geometry {
             shadows,
             seen: true,
             drawn: true,
+            hand: Hand::Kept,
         });
         self.counts.push([0; VIEWS]);
         self.instance_cursor += capacity;

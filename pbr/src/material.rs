@@ -290,15 +290,23 @@ impl MaterialDesc {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Hand {
+    #[default]
+    Kept,
+    Mirrored,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Variant {
     pub masked: bool,
     pub double_sided: bool,
     pub by_normals: bool,
+    pub hand: Hand,
 }
 
 impl Variant {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 16;
     pub const COMMON: [Self; 4] = [
         Self::of_winding(false, false),
         Self::of_winding(true, false),
@@ -311,6 +319,7 @@ impl Variant {
             masked,
             double_sided,
             by_normals: false,
+            hand: Hand::Kept,
         }
     }
 
@@ -319,6 +328,7 @@ impl Variant {
             masked: desc.masked(),
             double_sided: desc.double_sided,
             by_normals: desc.facing == Facing::Normals,
+            hand: Hand::Kept,
         }
     }
 
@@ -326,14 +336,23 @@ impl Variant {
         usize::from(self.masked)
             + 2 * usize::from(self.double_sided)
             + 4 * usize::from(self.by_normals)
+            + 8 * usize::from(self.hand == Hand::Mirrored)
     }
 
     pub fn cull(self) -> Option<wgpu::Face> {
-        (!self.double_sided).then_some(wgpu::Face::Back)
+        let hidden = match self.hand {
+            Hand::Kept => wgpu::Face::Back,
+            Hand::Mirrored => wgpu::Face::Front,
+        };
+        (!self.double_sided).then_some(hidden)
     }
 
-    pub fn constants(self) -> [(&'static str, f64); 2] {
-        [("ALPHA_MASK", self.masked), ("BY_NORMALS", self.by_normals)]
-            .map(|(name, on)| (name, f64::from(u8::from(on))))
+    pub fn constants(self) -> [(&'static str, f64); 3] {
+        [
+            ("ALPHA_MASK", self.masked),
+            ("BY_NORMALS", self.by_normals),
+            ("MIRRORED", self.hand == Hand::Mirrored),
+        ]
+        .map(|(name, on)| (name, f64::from(u8::from(on))))
     }
 }

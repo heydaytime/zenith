@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use zenith_core::camera::Camera;
 use zenith_core::glam::{Affine3A, Quat, UVec2, Vec3};
 use zenith_core::mesh::{MeshData, cube, plane, uv_sphere};
-use zenith_pbr::material::{Glass, MaterialDesc};
+use zenith_pbr::material::{Facing, Glass, MaterialDesc};
 use zenith_pbr::{Influence, Instance, Lamp, LampShape, MorphTarget, PbrError, PbrScene};
 use zenith_rays::{Stage, Studio};
 
@@ -299,6 +299,36 @@ fn half_a_covered_lamp_gives_half_its_light_and_the_cover_can_move() {
     let shut = studio.shoot(&mut stage, SIZE, 64).unwrap().mean().x;
     near("half", half, open * 0.5, 0.02);
     assert!(shut < open * 1e-3, "{shut} leaks past a closed cover");
+}
+
+#[test]
+fn a_mirrored_box_looks_like_the_box() {
+    let mut studio = Studio::open().unwrap();
+    for (trace, facing) in [
+        (false, Facing::Winding),
+        (true, Facing::Winding),
+        (true, Facing::Normals),
+    ] {
+        let light = [1.0, -1.0].map(|side| {
+            let mut scene = bare(&studio, trace, |way| Vec3::splat(way.y.max(0.0)));
+            let mesh = scene.add_mesh(studio.gpu(), &cube(1.0)).unwrap();
+            let look = MaterialDesc {
+                facing,
+                ..surface(0.6, 0.0, 0.6)
+            };
+            let look = scene.add_material(studio.gpu(), look).unwrap();
+            let batch = scene.add_batch(mesh, look, 1, true).unwrap();
+            scene.set_batch_mirrored(batch, side < 0.0);
+            let scale = Vec3::new(side, 1.0, 1.0);
+            let at = Affine3A::from_scale(scale);
+            scene.push_instance(batch, &Instance::new(at)).unwrap();
+            let eye = Vec3::new(0.0, 4.0, 1.0);
+            let mut stage = studio.stage(scene, close_up(eye, Vec3::Y * 0.5));
+            studio.shoot(&mut stage, SIZE, 16).unwrap().mean().x
+        });
+        assert!(light[0] > 0.05, "the box is {}", light[0]);
+        near("mirrored", light[1], light[0], 0.01);
+    }
 }
 
 #[test]

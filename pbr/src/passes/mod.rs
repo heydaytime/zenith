@@ -246,7 +246,7 @@ pub(crate) fn draw_batches<'a>(
         }
         let look = MaterialLook {
             layer,
-            ..slot.look()
+            ..scene.look_of(&batch)
         };
         if bound_look != Some(look) {
             raster.set_pipeline(pipeline(look)?);

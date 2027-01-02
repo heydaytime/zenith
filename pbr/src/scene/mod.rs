@@ -36,7 +36,7 @@ use crate::error::PbrError;
 use crate::hdr::HdrImage;
 use crate::lamps::{GpuLamp, Lamp, MAX_LAMPS, fit_texture};
 use crate::layouts::{PbrLayouts, entry};
-use crate::material::{GpuMaterial, MaterialDesc, ProgramId, Variant};
+use crate::material::{GpuMaterial, Hand, MaterialDesc, ProgramId, Variant};
 use crate::pack::Sphere;
 use geometry::{Geometry, GeometryLimits};
 use resources::ShadowResources;
@@ -753,6 +753,11 @@ impl PbrScene {
         self.geometry.moved = true;
     }
 
+    pub fn set_batch_mirrored(&mut self, batch: BatchId, mirrored: bool) {
+        self.geometry.batches[batch.0 as usize].hand =
+            if mirrored { Hand::Mirrored } else { Hand::Kept };
+    }
+
     pub fn truncate_batch(&mut self, batch: BatchId, count: u32) {
         self.geometry.truncate(batch, count);
     }
@@ -927,7 +932,18 @@ impl PbrScene {
     }
 
     pub(crate) fn looks(&self) -> impl Iterator<Item = MaterialLook> + Clone + '_ {
-        self.materials.iter().map(MaterialSlot::look)
+        let batches = self.geometry.batches.iter();
+        let mirrored = batches.filter(|batch| batch.hand == Hand::Mirrored);
+        self.materials
+            .iter()
+            .map(MaterialSlot::look)
+            .chain(mirrored.map(|batch| self.look_of(batch)))
+    }
+
+    pub(crate) fn look_of(&self, batch: &Batch) -> MaterialLook {
+        let mut look = self.materials[batch.material.0 as usize].look();
+        look.variant.hand = batch.hand;
+        look
     }
 
     fn shading_uniform(&self) -> ShadingUniform {

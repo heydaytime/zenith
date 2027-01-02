@@ -28,6 +28,8 @@
   triangles are wound the wrong way round. `zenith-gltf` reads the coat and the reflectance from a model.
 - A traced surface no longer returns more light than it receives. Its own colour gives up what its shine reflects, so a matte
   surface is about 1% darker and a shiny one a little more.
+- Mirror a model. Put its instances with a negative scale in a batch of their own and call `PbrScene::set_batch_mirrored`, so its
+  near side is drawn and not its inside.
 - Put a plain colour behind a scene and keep its light. Set `EnvironmentLighting::backdrop`.
 - Average frames into one picture with `zenith_post::Accumulate`, for film quality.
 - Light a scene with panels, discs, spots and glowing balls. `PbrScene::lamps` takes up to 64, and each shows its own shape in a

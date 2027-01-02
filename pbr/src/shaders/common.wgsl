@@ -46,6 +46,7 @@ const FLAG_BLENDED: u32 = 64u;
 
 override ALPHA_MASK: bool = false;
 override BY_NORMALS: bool = false;
+override MIRRORED: bool = false;
 
 @group(1) @binding(0) var<storage, read> instances: array<Instance>;
 @group(1) @binding(1) var<storage, read> visible: array<u32>;
