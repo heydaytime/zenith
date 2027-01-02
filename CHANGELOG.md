@@ -2,6 +2,9 @@
 
 ## Next
 
+- Export films faster: draw the next frame while the last reads back.
+  `Headless::reel` holds the frames in flight, `record` draws one and hands you finished pictures in order, and `finish` gives you
+  the rest.
 - Reflections on polished surfaces agree more closely across GPUs.
   The Forge floor keeps finer slopes. For a shader of your own, use `linear_clamp` and `linear_repeat` for
   explicit mip levels and `anisotropic_clamp` for textures viewed at an angle.

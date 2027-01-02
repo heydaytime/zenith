@@ -2,11 +2,13 @@ mod assets;
 mod decode;
 mod golden;
 mod image;
+mod reel;
 
 pub use assets::{BOOTSTRAP_HINT, FileAssets};
 pub use decode::decode_image;
 pub use golden::{BLESS_VARIABLE, Comparison, GoldenError, Tolerance, assert_golden, compare};
 pub use image::{RgbaImage, decode_png};
+pub use reel::Reel;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -196,14 +198,13 @@ impl Headless {
         }
     }
 
-    pub fn frame<S: Scene + ?Sized>(
+    pub(crate) fn submit<S: Scene + ?Sized>(
         &mut self,
         scene: &mut S,
         target: &Offscreen,
         dt: f32,
         render_scale: f32,
-    ) -> Result<f64, HeadlessError> {
-        let started = Instant::now();
+    ) -> Result<(), HeadlessError> {
         let time = self.clock.advance(dt);
         scene.update(&mut UpdateCx {
             gpu: &self.gpu,
@@ -225,6 +226,18 @@ impl Headless {
             assets: &self.assets,
             stats: &mut self.stats,
         })?;
+        Ok(())
+    }
+
+    pub fn frame<S: Scene + ?Sized>(
+        &mut self,
+        scene: &mut S,
+        target: &Offscreen,
+        dt: f32,
+        render_scale: f32,
+    ) -> Result<f64, HeadlessError> {
+        let started = Instant::now();
+        self.submit(scene, target, dt, render_scale)?;
         let cpu_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.gpu.wait_idle()?;
         self.stats.record_frame(dt * 1000.0, cpu_ms as f32);
@@ -232,7 +245,7 @@ impl Headless {
         Ok(cpu_ms)
     }
 
-    pub fn read(&self, target: &Offscreen) -> Result<RgbaImage, HeadlessError> {
+    pub(crate) fn copy(&self, target: &Offscreen) -> Option<wgpu::SubmissionIndex> {
         let mut encoder = self
             .gpu
             .device
@@ -251,7 +264,11 @@ impl Headless {
             },
             target.texture.size(),
         );
-        self.gpu.queue.submit(std::iter::once(encoder.finish()));
+        self.gpu.queue.submit(std::iter::once(encoder.finish()))
+    }
+
+    pub fn read(&self, target: &Offscreen) -> Result<RgbaImage, HeadlessError> {
+        self.copy(target);
         let (sender, receiver) = std::sync::mpsc::channel();
         target
             .readback

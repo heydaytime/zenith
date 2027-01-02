@@ -4,8 +4,9 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use zenith_core::ZenithError;
+use zenith_core::glam::UVec2;
 use zenith_core::scene::Scene;
-use zenith_headless::{Headless, RenderSpec, Tolerance, assert_golden};
+use zenith_headless::{Headless, HeadlessError, RenderSpec, Tolerance, assert_golden};
 use zenith_pool::PoolScene;
 
 fn golden_dir() -> PathBuf {
@@ -32,6 +33,39 @@ fn rain_takes_one_number_of_seconds() -> Result<(), Box<dyn Error>> {
             scene.command("rain", wrong),
             Err(ZenithError::BadCommand { .. })
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn frames_in_flight_arrive_in_order_and_unchanged() -> Result<(), Box<dyn Error>> {
+    const FRAMES: usize = 8;
+    const DT: f32 = 1.0 / 30.0;
+    for size in [UVec2::new(320, 180), UVec2::new(321, 181)] {
+        let mut headless = Headless::new()?;
+        let mut scene = PoolScene::new(&headless.init());
+        let target = headless.offscreen(size);
+        let mut waited = Vec::new();
+        for _ in 0..FRAMES {
+            headless.frame(&mut scene, &target, DT, 1.0)?;
+            waited.push(headless.read(&target)?.pixels);
+        }
+        let mut headless = Headless::new()?;
+        let mut scene = PoolScene::new(&headless.init());
+        let mut reel = headless.reel(size, 3);
+        let mut recorded = Vec::new();
+        let mut keep = |pixels: &[u8]| -> Result<(), HeadlessError> {
+            recorded.push(pixels.to_vec());
+            Ok(())
+        };
+        for _ in 0..FRAMES {
+            headless.record(&mut scene, &mut reel, DT, 1.0, &mut keep)?;
+        }
+        assert_eq!(reel.in_flight(), 3);
+        headless.finish(&mut reel, &mut keep)?;
+        assert_eq!(reel.in_flight(), 0);
+        assert!(recorded == waited, "{size} differs");
+        assert!(waited[0] != waited[FRAMES - 1], "nothing moved");
     }
     Ok(())
 }
