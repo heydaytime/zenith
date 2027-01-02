@@ -6,6 +6,8 @@ pub const FLAG_NORMAL_MAP: u32 = 1;
 pub const FLAG_ALPHA_MASK: u32 = 2;
 pub const FLAG_DOUBLE_SIDED: u32 = 4;
 pub const FLAG_DITHERED: u32 = 8;
+pub const FLAG_PLAIN_VERTICES: u32 = 16;
+const FLAG_COAT_MAP: u32 = 1 << 5;
 
 pub fn gltf_tangents(mesh: &mut MeshData) {
     mesh.compute_tangents();
@@ -133,6 +135,13 @@ impl Glass {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Facing {
+    #[default]
+    Winding,
+    Normals,
+}
+
 #[derive(Clone, Debug)]
 pub struct MaterialDesc {
     pub program: Option<ProgramId>,
@@ -148,6 +157,12 @@ pub struct MaterialDesc {
     pub double_sided: bool,
     pub coat: f32,
     pub coat_roughness: f32,
+    pub coat_ior: f32,
+    pub coat_darkening: f32,
+    pub coat_mapped: bool,
+    pub reflectance: f32,
+    pub vertex_colors: bool,
+    pub facing: Facing,
     pub glass: Option<Glass>,
     pub textures: MaterialTextures,
     pub sampling: Sampling,
@@ -169,6 +184,12 @@ impl Default for MaterialDesc {
             double_sided: false,
             coat: 0.0,
             coat_roughness: 0.0,
+            coat_ior: 1.5,
+            coat_darkening: 0.0,
+            coat_mapped: false,
+            reflectance: 0.04,
+            vertex_colors: true,
+            facing: Facing::Winding,
             glass: None,
             textures: MaterialTextures::default(),
             sampling: Sampling::default(),
@@ -195,6 +216,10 @@ pub struct GpuMaterial {
     ior: f32,
     thickness: f32,
     absorption: [f32; 3],
+    reflectance: f32,
+    coat_ior: f32,
+    coat_darkening: f32,
+    hit_program: u32,
     pad: u32,
 }
 
@@ -222,6 +247,12 @@ impl MaterialDesc {
         if self.double_sided {
             flags |= FLAG_DOUBLE_SIDED;
         }
+        if self.coat_mapped {
+            flags |= FLAG_COAT_MAP;
+        }
+        if !self.vertex_colors {
+            flags |= FLAG_PLAIN_VERTICES;
+        }
         let glass = self.glass.unwrap_or(Glass {
             share: 0.0,
             ..Glass::default()
@@ -243,6 +274,10 @@ impl MaterialDesc {
             ior: glass.ior.max(1.0),
             thickness: glass.thickness,
             absorption: glass.absorption(),
+            reflectance: self.reflectance,
+            coat_ior: self.coat_ior.max(1.0),
+            coat_darkening: self.coat_darkening.clamp(0.0, 1.0),
+            hit_program: self.program.map_or(0, |program| program.0 + 1),
             pad: 0,
         }
     }
@@ -252,44 +287,46 @@ impl MaterialDesc {
 pub struct Variant {
     pub masked: bool,
     pub double_sided: bool,
+    pub by_normals: bool,
 }
 
 impl Variant {
-    pub const ALL: [Self; 4] = [
-        Self {
-            masked: false,
-            double_sided: false,
-        },
-        Self {
-            masked: true,
-            double_sided: false,
-        },
-        Self {
-            masked: false,
-            double_sided: true,
-        },
-        Self {
-            masked: true,
-            double_sided: true,
-        },
+    pub const COUNT: usize = 8;
+    pub const COMMON: [Self; 4] = [
+        Self::of_winding(false, false),
+        Self::of_winding(true, false),
+        Self::of_winding(false, true),
+        Self::of_winding(true, true),
     ];
+
+    const fn of_winding(masked: bool, double_sided: bool) -> Self {
+        Self {
+            masked,
+            double_sided,
+            by_normals: false,
+        }
+    }
 
     pub fn of(desc: &MaterialDesc) -> Self {
         Self {
             masked: desc.masked(),
             double_sided: desc.double_sided,
+            by_normals: desc.facing == Facing::Normals,
         }
     }
 
     pub fn index(self) -> usize {
-        usize::from(self.masked) + 2 * usize::from(self.double_sided)
+        usize::from(self.masked)
+            + 2 * usize::from(self.double_sided)
+            + 4 * usize::from(self.by_normals)
     }
 
     pub fn cull(self) -> Option<wgpu::Face> {
         (!self.double_sided).then_some(wgpu::Face::Back)
     }
 
-    pub fn constants(self) -> [(&'static str, f64); 1] {
-        [("ALPHA_MASK", if self.masked { 1.0 } else { 0.0 })]
+    pub fn constants(self) -> [(&'static str, f64); 2] {
+        [("ALPHA_MASK", self.masked), ("BY_NORMALS", self.by_normals)]
+            .map(|(name, on)| (name, f64::from(u8::from(on))))
     }
 }

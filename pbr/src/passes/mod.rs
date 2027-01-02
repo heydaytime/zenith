@@ -1,8 +1,10 @@
+mod bend;
 #[cfg(not(target_arch = "wasm32"))]
 mod bounce;
 mod clusters;
 mod forward;
 mod ibl;
+mod pipelines;
 mod prepass;
 #[cfg(not(target_arch = "wasm32"))]
 mod rays;
@@ -10,6 +12,7 @@ mod reflect;
 mod shadow;
 mod skin;
 
+pub use bend::BendPass;
 #[cfg(not(target_arch = "wasm32"))]
 pub use bounce::BouncePass;
 pub use clusters::ClusterPass;
@@ -23,16 +26,15 @@ pub use shadow::ShadowPass;
 pub use skin::SkinPass;
 
 use zenith_core::graph::{Graph, PassError, PassHandle, Raster, TargetDesc, TargetId, TargetSize};
-use zenith_core::mesh::Vertex;
-use zenith_core::pipeline::{RenderPipeline, StillCompiling};
-use zenith_core::{Gpu, shader, wgpu};
+use zenith_core::pipeline::StillCompiling;
+use zenith_core::{Gpu, wgpu};
 use zenith_post::{AoInputs, AoOutput, AoSettings, Getter, Gtao};
 
-use crate::material::Variant;
 use crate::scene::{CAMERA_VIEW, MaterialLook, MaterialSlot, PbrScene, PbrWorld};
-use crate::shaders::{NO_PROGRAM, with_program};
+pub(crate) use pipelines::{MeshPipelineSpec, MeshPipelines};
 
 pub const NORMALS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub struct PbrTargets {
     pub depth: TargetId,
     pub view_normals_roughness: TargetId,
     pub velocity: TargetId,
+    pub albedo: Option<TargetId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,14 +80,25 @@ pub fn add_passes<W: PbrWorld>(
         gpu.hdr_format(),
         TargetSize::Render(1.0),
     ));
+    let albedo = scene.traced().then(|| {
+        graph.transient(TargetDesc::new(
+            "pbr.albedo",
+            ALBEDO_FORMAT,
+            TargetSize::Render(1.0),
+        ))
+    });
     let targets = PbrTargets {
         color,
         depth,
         view_normals_roughness,
         velocity,
+        albedo,
     };
     let ibl = graph.add_pass(IblPass::new(gpu, scene));
     graph.add_pass(SkinPass::new(gpu, scene));
+    if scene.bends_meshes() {
+        graph.add_pass(BendPass::new(gpu, scene));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if scene.traced() {
         graph.add_pass(RayPass::default());
@@ -200,91 +214,6 @@ impl Features {
 
 pub(crate) fn switch(name: &'static str, on: bool) -> (&'static str, f64) {
     (name, f64::from(u8::from(on)))
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct MeshPipelineSpec<'a> {
-    pub label: &'a str,
-    pub layout: &'a wgpu::PipelineLayout,
-    pub vertex: &'a str,
-    pub fragment: Option<&'a str>,
-    pub targets: &'a [Option<wgpu::ColorTargetState>],
-    pub depth: wgpu::DepthStencilState,
-}
-
-pub(crate) type ProgramPipelines = Vec<[RenderPipeline; 4]>;
-
-pub(crate) fn program_modules(
-    gpu: &Gpu,
-    scene: &PbrScene,
-    label: &str,
-    parts: &[&str],
-) -> Vec<wgpu::ShaderModule> {
-    std::iter::once(NO_PROGRAM)
-        .chain(scene.programs.iter().map(String::as_str))
-        .map(|program| shader::module(gpu, label, &with_program(parts, program)))
-        .collect()
-}
-
-pub(crate) fn program_pipelines(
-    gpu: &Gpu,
-    scene: &PbrScene,
-    parts: &[&str],
-    spec: &MeshPipelineSpec<'_>,
-) -> ProgramPipelines {
-    program_modules(gpu, scene, spec.label, parts)
-        .iter()
-        .map(|module| Variant::ALL.map(|variant| spec.pipeline(gpu, module, variant, &[])))
-        .collect()
-}
-
-impl MeshPipelineSpec<'_> {
-    pub(crate) fn pipeline(
-        &self,
-        gpu: &Gpu,
-        module: &wgpu::ShaderModule,
-        variant: Variant,
-        constants: &[(&str, f64)],
-    ) -> RenderPipeline {
-        let constants = [&variant.constants(), constants].concat();
-        let options = wgpu::PipelineCompilationOptions {
-            constants: &constants,
-            ..Default::default()
-        };
-        gpu.render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(self.label),
-            layout: Some(self.layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some(self.vertex),
-                compilation_options: options.clone(),
-                buffers: &Vertex::BUFFERS,
-            },
-            primitive: wgpu::PrimitiveState {
-                cull_mode: variant.cull(),
-                ..Default::default()
-            },
-            depth_stencil: Some(self.depth.clone()),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: self
-                .fragment
-                .filter(|_| variant.masked || !self.targets.is_empty())
-                .map(|entry_point| wgpu::FragmentState {
-                    module,
-                    entry_point: Some(entry_point),
-                    compilation_options: options.clone(),
-                    targets: self.targets,
-                }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-}
-
-pub(crate) fn plain<'a>(
-    pipelines: &'a ProgramPipelines,
-) -> impl Fn(MaterialLook) -> Result<&'a wgpu::RenderPipeline, StillCompiling> {
-    |look| pipelines[look.program][look.variant.index()].get()
 }
 
 pub(crate) fn draw_batches<'a>(

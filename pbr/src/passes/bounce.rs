@@ -6,6 +6,7 @@ use zenith_core::shader::{self, FullscreenPipeline};
 use zenith_core::{Gpu, wgpu};
 
 use super::{Features, PbrTargets};
+use crate::hits::hit_programs;
 use crate::layouts::{entry, texture_entry};
 use crate::scene::{PbrScene, PbrWorld};
 use crate::shaders::{BOUNCE, NO_PROGRAM, traced_parts, with_program};
@@ -61,11 +62,10 @@ impl BouncePass {
             "pbr.bounce",
             &[&layouts.geometry, &layout, &layouts.lighting, rays],
         );
-        let module = shader::module(
-            gpu,
-            "pbr.bounce",
-            &with_program(&traced_parts(BOUNCE), NO_PROGRAM),
-        );
+        let hits = hit_programs(&scene.programs);
+        let mut parts = with_program(&traced_parts(BOUNCE), NO_PROGRAM);
+        parts.push(&hits);
+        let module = shader::module(gpu, "pbr.bounce", &parts);
         Self {
             name,
             inputs,

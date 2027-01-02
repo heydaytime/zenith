@@ -14,6 +14,7 @@ struct PrepassOut {
 struct PrepassTargets {
     @location(0) normal_roughness: vec4f,
     @location(1) velocity: vec4f,
+    @location(2) albedo: vec4f,
 }
 
 @vertex
@@ -54,5 +55,6 @@ fn fs_prepass(in: PrepassOut, @builtin(front_facing) front: bool) -> PrepassTarg
     out.normal_roughness = vec4f(normalize((frame.view * vec4f(surface.normal, 0.0)).xyz), surface.perceptual_roughness);
     let motion = in.current.xy / in.current.w - in.previous.xy / max(in.previous.w, 1e-6);
     out.velocity = vec4f(motion * vec2f(0.5, -0.5), 0.0, 1.0);
+    out.albedo = vec4f(clamp(surface.base_color.rgb, vec3f(0.0), vec3f(1.0)), 1.0);
     return out;
 }

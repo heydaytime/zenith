@@ -22,6 +22,13 @@ fn surface(color: f32, metallic: f32, roughness: f32) -> MaterialDesc {
     }
 }
 
+fn dull(color: f32) -> MaterialDesc {
+    MaterialDesc {
+        reflectance: 0.0,
+        ..surface(color, 0.0, 1.0)
+    }
+}
+
 fn put(
     studio: &Studio,
     scene: &mut PbrScene,
@@ -153,9 +160,6 @@ fn a_disc_lights_a_matte_floor_as_the_closed_form_says() {
             Vec3::NEG_Y,
             Vec3::splat(4.0),
         );
-        let dull = |color| MaterialDesc {
-            ..surface(color, 0.0, 1.0)
-        };
         let eye = Vec3::new(0.0, 5.0, 0.0);
         let mut light = [0.0, 0.8].map(|color| {
             let mut stage = floor_under(&studio, trace, dull(color), lamp, eye).unwrap();
@@ -212,13 +216,39 @@ fn a_spot_falls_off_with_the_square_of_distance() {
             };
             let lamp = Lamp::new(shape, Vec3::Y * 2.0, Vec3::NEG_Y, Vec3::splat(10.0));
             let eye = Vec3::new(0.0, 5.0, 0.0);
-            let mut stage =
-                floor_under(&studio, trace, surface(color, 0.0, 1.0), lamp, eye).unwrap();
+            let mut stage = floor_under(&studio, trace, dull(color), lamp, eye).unwrap();
             stage.world.scene.tracing.bounce = false;
             studio.shoot(&mut stage, SIZE, 16).unwrap().mean().x
         });
         near("spot", light[1] - light[0], 0.8 / PI * 10.0 / 4.0, 0.01);
     }
+}
+
+#[test]
+fn a_shine_takes_its_light_from_the_color_under_it() {
+    let mut studio = Studio::open().unwrap();
+    let lamp = Lamp::new(
+        LampShape::Disc { radius: 0.8 },
+        Vec3::Y * 1.5,
+        Vec3::NEG_Y,
+        Vec3::splat(4.0),
+    );
+    let eye = Vec3::new(0.0, 5.0, 0.0);
+    let roughness = 0.6_f32;
+    let kept = [0.0, 0.16].map(|reflectance| {
+        let light = [0.0, 0.8].map(|color| {
+            let look = MaterialDesc {
+                reflectance,
+                ..surface(color, 0.0, roughness)
+            };
+            let mut stage = floor_under(&studio, true, look, lamp, eye).unwrap();
+            stage.world.scene.tracing.bounce = false;
+            studio.shoot(&mut stage, SIZE, 16).unwrap().mean().x
+        });
+        light[1] - light[0]
+    });
+    let shine = 0.16 * albedo(Vec3::Y, roughness * roughness);
+    near("kept", kept[1], kept[0] * (1.0 - shine), 0.01);
 }
 
 #[test]

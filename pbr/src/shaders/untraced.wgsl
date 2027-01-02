@@ -8,7 +8,11 @@ fn sun_open(world: vec3f, geometric: vec3f, facet: vec3f, n_dot_l: f32, view_dep
     return sun_visibility(world, geometric, n_dot_l, view_depth, pixel);
 }
 
-fn lamp_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> f32 {
+fn lamp_aim(index: u32, world: vec3f, pixel: vec2f, salt: u32) -> vec4f {
+    return vec4f(lamps[index].center, 1.0);
+}
+
+fn lamp_open(index: u32, world: vec3f, facet: vec3f, seen: vec3f, pixel: vec2f) -> f32 {
     return 1.0;
 }
 

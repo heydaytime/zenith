@@ -2,7 +2,7 @@ use zenith_core::glam::{Mat3, Quat, Vec3};
 use zenith_core::texture::memory::{MemoryCategory, TrackedTexture};
 use zenith_core::{Gpu, wgpu};
 
-pub const MAX_LAMPS: usize = 32;
+pub const MAX_LAMPS: usize = 64;
 pub const FIT_SIZE: usize = 32;
 
 const FIT: &[u8; FIT_SIZE * FIT_SIZE * 8] = include_bytes!("lamps.bin");
@@ -12,12 +12,14 @@ const DISC: u32 = 1;
 const SPOT: u32 = 2;
 const TWO_SIDED: u32 = 1 << 8;
 const SHADOWS: u32 = 1 << 9;
+const MATTE: u32 = 1 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LampShape {
     Rect { width: f32, height: f32 },
     Disc { radius: f32 },
     Spot { radius: f32, inner: f32, outer: f32 },
+    Ball { radius: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +31,7 @@ pub struct Lamp {
     pub reach: f32,
     pub two_sided: bool,
     pub shadows: bool,
+    pub highlights: bool,
 }
 
 impl Lamp {
@@ -41,6 +44,7 @@ impl Lamp {
             reach: 0.0,
             two_sided: false,
             shadows: true,
+            highlights: true,
         }
     }
 
@@ -57,11 +61,15 @@ impl Lamp {
                 let scale = (inner - outer).max(1e-4).recip();
                 (SPOT, [radius; 2], [scale, -outer * scale])
             }
+            LampShape::Ball { radius } => (SPOT, [radius; 2], [0.0, 1.0]),
         };
         let flag = |on: bool, bit: u32| if on { bit } else { 0 };
         GpuLamp {
             center: self.position.to_array(),
-            kind: kind | flag(self.two_sided, TWO_SIDED) | flag(self.shadows, SHADOWS),
+            kind: kind
+                | flag(self.two_sided, TWO_SIDED)
+                | flag(self.shadows, SHADOWS)
+                | flag(!self.highlights, MATTE),
             across: (self.rotation * Vec3::X).to_array(),
             half_width: half[0],
             up: (self.rotation * Vec3::Y).to_array(),

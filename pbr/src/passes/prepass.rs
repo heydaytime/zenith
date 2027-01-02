@@ -3,8 +3,8 @@ use zenith_core::graph::{ColorLoad, DepthLoad, Pass, PassCx, PassError, PassIo};
 use zenith_core::{Gpu, shader, wgpu};
 
 use super::{
-    MeshPipelineSpec, NORMALS_FORMAT, PbrTargets, ProgramPipelines, VELOCITY_FORMAT, draw_batches,
-    plain, program_pipelines,
+    ALBEDO_FORMAT, Features, MeshPipelineSpec, MeshPipelines, NORMALS_FORMAT, PbrTargets,
+    VELOCITY_FORMAT, draw_batches,
 };
 use crate::scene::{CAMERA_VIEW, PbrScene, PbrWorld};
 use crate::shaders::PREPASS_PARTS;
@@ -12,7 +12,7 @@ use crate::shaders::PREPASS_PARTS;
 #[derive(Debug)]
 pub struct PrepassPass {
     targets: PbrTargets,
-    pipelines: ProgramPipelines,
+    pipelines: MeshPipelines,
 }
 
 impl PrepassPass {
@@ -20,26 +20,31 @@ impl PrepassPass {
         let layouts = &scene.layouts;
         let layout =
             shader::pipeline_layout(gpu, "pbr.prepass", &[&layouts.geometry, &layouts.material]);
-        let color = [NORMALS_FORMAT, VELOCITY_FORMAT].map(|format| {
-            Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
+        let color: Vec<_> = [NORMALS_FORMAT, VELOCITY_FORMAT]
+            .into_iter()
+            .chain(targets.albedo.map(|_| ALBEDO_FORMAT))
+            .map(|format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
             })
-        });
+            .collect();
         Self {
             targets,
-            pipelines: program_pipelines(
+            pipelines: MeshPipelines::new(
                 gpu,
                 scene,
                 &PREPASS_PARTS,
-                &MeshPipelineSpec {
+                MeshPipelineSpec {
                     label: "pbr.prepass",
-                    layout: &layout,
+                    layout,
                     vertex: "vs_prepass",
-                    fragment: Some("fs_prepass"),
-                    targets: &color,
+                    fragment: "fs_prepass",
+                    targets: color,
                     depth: shader::reverse_z_depth(true),
+                    lit: false,
                 },
             ),
         }
@@ -61,18 +66,17 @@ impl<W: PbrWorld> Pass<W> for PrepassPass {
             ColorLoad::Clear(wgpu::Color::TRANSPARENT),
         )
         .depth(self.targets.depth, DepthLoad::Clear(DEPTH_CLEAR));
+        if let Some(albedo) = self.targets.albedo {
+            io.color(albedo, ColorLoad::Clear(wgpu::Color::WHITE));
+        }
     }
 
     fn execute(&mut self, cx: &mut PassCx<'_>, world: &W) -> Result<(), PassError> {
         let scene = world.pbr();
+        self.pipelines.ready(cx.gpu, scene, Features::default());
+        let pipeline = |look| self.pipelines.get(look, Features::default());
         let raster = cx.raster()?;
         raster.set_bind_group(1, &scene.geometry_group, &[]);
-        draw_batches(
-            raster,
-            scene,
-            CAMERA_VIEW,
-            plain(&self.pipelines),
-            "pbr.prepass",
-        )
+        draw_batches(raster, scene, CAMERA_VIEW, pipeline, "pbr.prepass")
     }
 }

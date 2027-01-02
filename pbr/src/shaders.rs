@@ -19,6 +19,7 @@ pub const PREPASS: &str = include_str!("shaders/prepass.wgsl");
 pub const REFLECT: &str = include_str!("shaders/reflect.wgsl");
 pub const SHADOW: &str = include_str!("shaders/shadow.wgsl");
 pub const SKIN: &str = include_str!("shaders/skin.wgsl");
+pub const BEND: &str = include_str!("shaders/bend.wgsl");
 pub const CLUSTER: &str = include_str!("shaders/cluster.wgsl");
 pub const IBL: &str = include_str!("shaders/ibl.wgsl");
 pub const IBL_CONVERT: &str = include_str!("shaders/ibl_convert.wgsl");
@@ -48,6 +49,7 @@ pub const PREPASS_PARTS: [&str; 6] = [GLOBALS, MATH, COLOR, COMMON, MATERIAL, PR
 pub const SHADOW_PARTS: [&str; 5] = [GLOBALS, COLOR, COMMON, MATERIAL, SHADOW];
 pub const REFLECT_PARTS: [&str; 5] = [GLOBALS, FULLSCREEN, MATH, SHADING, REFLECT];
 pub const SKIN_PARTS: [&str; 1] = [SKIN];
+pub const BEND_PARTS: [&str; 2] = [GLOBALS, BEND];
 pub const CLUSTER_PARTS: [&str; 3] = [GLOBALS, SHADING, CLUSTER];
 
 pub fn ibl_parts(kernel: &'static str) -> [&'static str; 4] {
@@ -71,12 +73,17 @@ mod tests {
     fn every_pbr_composition_is_valid_wgsl() {
         check_wgsl("pbr.forward", &with_program(&FORWARD_PARTS, NO_PROGRAM)).unwrap();
         for bounce in [BOUNCE, UNBOUNCED] {
-            let parts = with_program(&traced_parts(bounce), NO_PROGRAM).join("\n");
+            let hits = crate::hits::hit_programs(&[]);
+            let mut parts = with_program(&traced_parts(bounce), NO_PROGRAM);
+            parts.push(&hits);
+            let parts = parts.join("\n");
             check_traced("pbr.traced", &[&parts]).unwrap();
         }
         check_wgsl("pbr.prepass", &with_program(&PREPASS_PARTS, NO_PROGRAM)).unwrap();
         check_wgsl("pbr.shadow", &with_program(&SHADOW_PARTS, NO_PROGRAM)).unwrap();
         check_wgsl("pbr.skin", &SKIN_PARTS).unwrap();
+        let still = "fn program_bend(p: vec3f, n: vec3f, time: f32) -> f32 { return 0.0; }";
+        check_wgsl("pbr.bend", &with_program(&BEND_PARTS, still)).unwrap();
         check_wgsl("pbr.cluster", &CLUSTER_PARTS).unwrap();
         check_wgsl("pbr.reflect", &REFLECT_PARTS).unwrap();
         for (label, kernel) in IBL_KERNELS {

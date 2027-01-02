@@ -37,6 +37,8 @@ pub struct Batch {
     pub count: u32,
     pub capacity: u32,
     pub shadows: bool,
+    pub seen: bool,
+    pub drawn: bool,
 }
 
 #[repr(C)]
@@ -307,6 +309,8 @@ impl Geometry {
             count: 0,
             capacity,
             shadows,
+            seen: true,
+            drawn: true,
         });
         self.counts.push([0; VIEWS]);
         self.instance_cursor += capacity;
@@ -409,6 +413,7 @@ impl Geometry {
         for (batch, counts) in self.batches.iter().zip(self.counts.iter_mut()) {
             *counts = [0; VIEWS];
             let range = batch.first as usize..(batch.first + batch.count) as usize;
+            let first = if batch.drawn { CAMERA_VIEW } else { 1 };
             let tested = if batch.shadows { VIEWS } else { 1 };
             for slot in range {
                 let group = self.instances[slot].group();
@@ -417,7 +422,7 @@ impl Geometry {
                     center: self.groups[group].transform_point3(local.center),
                     radius: local.radius * self.group_scales[group],
                 };
-                for (view, frustum) in views.iter().enumerate().take(tested) {
+                for (view, frustum) in views.iter().enumerate().take(tested).skip(first) {
                     if frustum.contains(&sphere) {
                         let index = view * stride + batch.first as usize + counts[view] as usize;
                         self.visible[index] = slot as u32;

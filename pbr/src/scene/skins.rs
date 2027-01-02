@@ -271,6 +271,19 @@ impl Skins {
         Ok(record)
     }
 
+    pub(crate) fn take_from_end(&mut self, vertices: u32) -> Result<u32, PbrError> {
+        let free = self.max_vertices - self.vertex_cursor;
+        if vertices > free {
+            return Err(PbrError::PoolFull {
+                what: "skinned vertex",
+                requested: vertices,
+                free,
+            });
+        }
+        self.max_vertices -= vertices;
+        Ok(self.max_vertices)
+    }
+
     pub(crate) fn moving(&self) -> u32 {
         if self.settling > 0 {
             self.vertex_cursor

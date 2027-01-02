@@ -16,6 +16,9 @@ struct Surface {
     alpha_cutoff: f32,
     coat: f32,
     coat_roughness: f32,
+    coat_ior: f32,
+    coat_darkening: f32,
+    reflectance: f32,
     transmission: f32,
 }
 
@@ -50,6 +53,17 @@ fn program_row(index: u32, row: u32) -> vec4f {
     return program_rows[materials[instance_material(instances[index])].program_row + row];
 }
 
+fn rest_position(in: MeshOut) -> vec3f {
+    if (abs(in.tangent.w) < 1.5) {
+        return in.local;
+    }
+    let model = instance_model(instances[in.instance]);
+    let x = cross(model[1].xyz, model[2].xyz);
+    let y = cross(model[2].xyz, model[0].xyz);
+    let z = cross(model[0].xyz, model[1].xyz);
+    return vec3f(dot(x, in.tangent.xyz), dot(y, in.tangent.xyz), dot(z, in.tangent.xyz)) / dot(model[0].xyz, x);
+}
+
 fn material_surface(in: MeshOut, front: bool) -> Surface {
     let instance = instances[in.instance];
     let material = materials[instance_material(instance)];
@@ -62,7 +76,12 @@ fn material_surface(in: MeshOut, front: bool) -> Surface {
     let tint = unpack_srgb(instance.base_color);
     let instance_surface = unpack4x8unorm(instance.surface);
     let instance_glow = unpack_srgb(instance.emissive).rgb * unpack2x16float(instance.surface).y;
-    let facing = select(-1.0, 1.0, front);
+    var toward_eye = front;
+    if (BY_NORMALS) {
+        let facet = cross(dpdx(in.world), dpdy(in.world));
+        toward_eye = dot(facet, frame.position.xyz - in.world) * dot(facet, in.normal) >= 0.0;
+    }
+    let facing = select(-1.0, 1.0, toward_eye);
     let geometric = normalize(in.normal) * facing;
     var normal = geometric;
     if ((material.flags & FLAG_NORMAL_MAP) != 0u) {
@@ -72,7 +91,10 @@ fn material_surface(in: MeshOut, front: bool) -> Surface {
         normal = normalize(mat3x3f(tangent, bitangent, geometric) * local);
     }
     var surface: Surface;
-    surface.base_color = base_texel * material.base_color * tint * in.color;
+    surface.base_color = base_texel * material.base_color * tint;
+    if ((material.flags & FLAG_PLAIN_VERTICES) == 0u) {
+        surface.base_color *= in.color;
+    }
     surface.normal = normal;
     surface.geometric_normal = geometric;
     surface.metallic = clamp(mr_texel.b * material.metallic * instance_surface.x, 0.0, 1.0);
@@ -82,6 +104,12 @@ fn material_surface(in: MeshOut, front: bool) -> Surface {
     surface.alpha_cutoff = coverage_cutoff(material.alpha_cutoff, material.flags, in.clip.xy, in.instance);
     surface.transmission = material.transmission;
     surface.coat = material.coat;
+    if ((material.flags & FLAG_COAT_MAP) != 0u) {
+        surface.coat *= mr_texel.r;
+    }
+    surface.coat_ior = material.coat_ior;
+    surface.coat_darkening = material.coat_darkening;
     surface.coat_roughness = clamp(material.coat_roughness, 0.03, 1.0);
+    surface.reflectance = material.reflectance;
     return program_surface(in, surface);
 }

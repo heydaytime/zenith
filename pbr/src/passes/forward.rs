@@ -1,97 +1,22 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
 
 use zenith_core::camera::DEPTH_FORMAT;
 use zenith_core::graph::{ColorLoad, Pass, PassCx, PassError, PassIo, ResizeCx, TargetId};
-use zenith_core::pipeline::{RenderPipeline, StillCompiling};
+use zenith_core::pipeline::RenderPipeline;
 use zenith_core::{Gpu, shader, wgpu};
 
-use super::{Features, MeshPipelineSpec, PbrTargets, draw_batches, program_modules, switch};
-use crate::material::Variant;
-use crate::scene::{CAMERA_VIEW, LightingBindings, MaterialLook, PbrScene, PbrWorld};
+use super::{Features, MeshPipelineSpec, MeshPipelines, PbrTargets, draw_batches};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::hits::hit_programs;
+use crate::scene::{CAMERA_VIEW, LightingBindings, PbrScene, PbrWorld};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shaders::{BOUNCE, UNBOUNCED, traced_parts};
 use crate::shaders::{FORWARD_PARTS, NO_PROGRAM, with_program};
 
 #[derive(Debug)]
-struct ForwardPipelines {
-    layout: wgpu::PipelineLayout,
-    modules: Vec<wgpu::ShaderModule>,
-    color: wgpu::ColorTargetState,
-    made: HashMap<(MaterialLook, Features), RenderPipeline>,
-}
-
-impl ForwardPipelines {
-    fn new(
-        gpu: &Gpu,
-        scene: &PbrScene,
-        layout: wgpu::PipelineLayout,
-        parts: &[&str],
-        color: wgpu::ColorTargetState,
-    ) -> Self {
-        let mut pipelines = Self {
-            layout,
-            modules: program_modules(gpu, scene, "pbr.forward", parts),
-            color,
-            made: HashMap::new(),
-        };
-        for program in 0..pipelines.modules.len() {
-            for variant in Variant::ALL {
-                let look = MaterialLook {
-                    program,
-                    coated: program > 0,
-                    variant,
-                };
-                pipelines.make(gpu, look, Features::default());
-            }
-        }
-        pipelines
-    }
-
-    fn make(&mut self, gpu: &Gpu, look: MaterialLook, features: Features) {
-        let [lamps, glass] = features.constants();
-        let Self {
-            layout,
-            modules,
-            color,
-            made,
-        } = self;
-        made.entry((look, features)).or_insert_with(|| {
-            MeshPipelineSpec {
-                label: "pbr.forward",
-                layout,
-                vertex: "vs_mesh",
-                fragment: Some("fs_forward"),
-                targets: &[Some(color.clone())],
-                depth: depth_equal_or_nearer(),
-            }
-            .pipeline(
-                gpu,
-                &modules[look.program],
-                look.variant,
-                &[switch("COATED", look.coated), lamps, glass],
-            )
-        });
-    }
-
-    fn get(
-        &self,
-        look: MaterialLook,
-        features: Features,
-    ) -> Result<&wgpu::RenderPipeline, StillCompiling> {
-        self.made[&(look, features)].get().or_else(|_| {
-            let simplest = MaterialLook {
-                coated: look.program > 0,
-                ..look
-            };
-            self.made[&(simplest, Features::default())].get()
-        })
-    }
-}
-
-#[derive(Debug)]
 pub struct ForwardPass {
     targets: PbrTargets,
-    pipelines: ForwardPipelines,
+    pipelines: MeshPipelines,
     sky: RenderPipeline,
     occlusion: Option<(TargetId, LightingBindings)>,
     occluded_group: Option<wgpu::BindGroup>,
@@ -111,19 +36,24 @@ fn depth_equal_or_nearer() -> wgpu::DepthStencilState {
 fn lighting_path(
     scene: &PbrScene,
     bounced: bool,
-) -> (Vec<&'static str>, Option<&wgpu::BindGroupLayout>) {
+) -> (Vec<Cow<'static, str>>, Option<&wgpu::BindGroupLayout>) {
     match &scene.rays {
         Some(rays) => {
             let bounce = if bounced { BOUNCE } else { UNBOUNCED };
-            (traced_parts(bounce).to_vec(), Some(&rays.layout))
+            let mut parts = traced_parts(bounce).map(Cow::Borrowed).to_vec();
+            parts.push(Cow::Owned(hit_programs(&scene.programs)));
+            (parts, Some(&rays.layout))
         }
-        None => (FORWARD_PARTS.to_vec(), None),
+        None => (FORWARD_PARTS.map(Cow::Borrowed).to_vec(), None),
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn lighting_path(_: &PbrScene, _: bool) -> (Vec<&'static str>, Option<&wgpu::BindGroupLayout>) {
-    (FORWARD_PARTS.to_vec(), None)
+fn lighting_path(
+    _: &PbrScene,
+    _: bool,
+) -> (Vec<Cow<'static, str>>, Option<&wgpu::BindGroupLayout>) {
+    (FORWARD_PARTS.map(Cow::Borrowed).to_vec(), None)
 }
 
 impl ForwardPass {
@@ -136,6 +66,7 @@ impl ForwardPass {
     ) -> Self {
         let layouts = &scene.layouts;
         let (parts, rays) = lighting_path(scene, bounce.is_some());
+        let parts: Vec<&str> = parts.iter().map(Cow::as_ref).collect();
         let mut groups = vec![&layouts.geometry, &layouts.material, &layouts.lighting];
         groups.extend(rays);
         let layout = shader::pipeline_layout(gpu, "pbr.forward", &groups);
@@ -180,7 +111,20 @@ impl ForwardPass {
         });
         Self {
             targets,
-            pipelines: ForwardPipelines::new(gpu, scene, layout, &parts, color),
+            pipelines: MeshPipelines::new(
+                gpu,
+                scene,
+                &parts,
+                MeshPipelineSpec {
+                    label: "pbr.forward",
+                    layout,
+                    vertex: "vs_mesh",
+                    fragment: "fs_forward",
+                    targets: vec![Some(color)],
+                    depth: depth_equal_or_nearer(),
+                    lit: true,
+                },
+            ),
             sky,
             occlusion: bounce
                 .or(occlusion)
@@ -214,9 +158,7 @@ impl<W: PbrWorld> Pass<W> for ForwardPass {
     fn execute(&mut self, cx: &mut PassCx<'_>, world: &W) -> Result<(), PassError> {
         let scene = world.pbr();
         let features = Features::of(scene);
-        for material in &scene.materials {
-            self.pipelines.make(cx.gpu, material.look(), features);
-        }
+        self.pipelines.ready(cx.gpu, scene, features);
         let raster = cx.raster()?;
         raster.set_bind_group(1, &scene.geometry_group, &[]);
         let lighting = match (&self.occlusion, &self.occluded_group) {

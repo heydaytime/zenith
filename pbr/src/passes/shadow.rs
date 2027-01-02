@@ -2,7 +2,7 @@ use zenith_core::camera::{DEPTH_CLEAR, DEPTH_FORMAT};
 use zenith_core::graph::{Pass, PassCx, PassError, PassIo};
 use zenith_core::{Gpu, shader, wgpu};
 
-use super::{MeshPipelineSpec, ProgramPipelines, draw_batches, plain, program_pipelines};
+use super::{Features, MeshPipelineSpec, MeshPipelines, draw_batches};
 use crate::cascades::CASCADES;
 use crate::scene::{PbrScene, PbrWorld};
 use crate::shaders::SHADOW_PARTS;
@@ -15,7 +15,7 @@ pub const SHADOW_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
 
 #[derive(Debug)]
 pub struct ShadowPass {
-    pipelines: ProgramPipelines,
+    pipelines: MeshPipelines,
 }
 
 impl ShadowPass {
@@ -27,16 +27,16 @@ impl ShadowPass {
             &[&layouts.geometry, &layouts.material, &layouts.cascade],
         );
         Self {
-            pipelines: program_pipelines(
+            pipelines: MeshPipelines::new(
                 gpu,
                 scene,
                 &SHADOW_PARTS,
-                &MeshPipelineSpec {
+                MeshPipelineSpec {
                     label: "pbr.shadow",
-                    layout: &layout,
+                    layout,
                     vertex: "vs_shadow",
-                    fragment: Some("fs_shadow"),
-                    targets: &[],
+                    fragment: "fs_shadow",
+                    targets: Vec::new(),
                     depth: wgpu::DepthStencilState {
                         format: DEPTH_FORMAT,
                         depth_write_enabled: Some(true),
@@ -44,6 +44,7 @@ impl ShadowPass {
                         stencil: wgpu::StencilState::default(),
                         bias: SHADOW_BIAS,
                     },
+                    lit: false,
                 },
             ),
         }
@@ -64,6 +65,8 @@ impl<W: PbrWorld> Pass<W> for ShadowPass {
         if scene.traced() {
             return Ok(());
         }
+        self.pipelines.ready(cx.gpu, scene, Features::default());
+        let pipeline = |look| self.pipelines.get(look, Features::default());
         let recorder = cx.encoder()?;
         let enabled = scene.sun.shadows;
         for cascade in 0..CASCADES {
@@ -82,13 +85,7 @@ impl<W: PbrWorld> Pass<W> for ShadowPass {
             if enabled {
                 raster.set_bind_group(1, &scene.geometry_group, &[]);
                 raster.set_bind_group(3, &scene.shadow.cascade_groups[cascade], &[]);
-                draw_batches(
-                    &mut raster,
-                    scene,
-                    1 + cascade,
-                    plain(&self.pipelines),
-                    "pbr.shadows",
-                )?;
+                draw_batches(&mut raster, scene, 1 + cascade, pipeline, "pbr.shadows")?;
             }
         }
         Ok(())

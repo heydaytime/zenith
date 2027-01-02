@@ -13,8 +13,20 @@
   motion of every vertex for blur and anti-aliasing.
 - Write a surface of your own in WGSL. `PbrScene::add_program` runs it before the light, and `MaterialDesc::rows` gives it numbers.
   Materials also gain a clear coat and a dithered opacity, and `PbrScene::set_material` changes one while the scene runs.
+  In a traced scene the program runs where a ray lands too, so reflections and bounced light show the same surface. One that reads
+  its material's pictures is left out there.
+- Move a surface with WGSL of your own, for waves and cloth. `PbrScene::add_bend` takes the height at a point, `add_bent_mesh` copies
+  a mesh to move and `set_bend_rows` gives it numbers. Its normals, shadows and motion follow, and `rest_position` in a surface
+  program is the point before it moved.
+- Match a material to one from a film renderer. `MaterialDesc` has the `reflectance` of a bare surface, the `coat_ior` and
+  `coat_darkening` of a clear coat, and `vertex_colors`, which turns a mesh's own colours off. `Facing::Normals` lights a mesh whose
+  triangles are wound the wrong way round. `zenith-gltf` reads the coat and the reflectance from a model.
+- A traced surface no longer returns more light than it receives. Its own colour gives up what its shine reflects, so a matte
+  surface is about 1% darker and a shiny one a little more.
+- Put a plain colour behind a scene and keep its light. Set `EnvironmentLighting::backdrop`.
 - Average frames into one picture with `zenith_post::Accumulate`, for film quality.
-- Light a scene with panels, discs and spots. `PbrScene::lamps` takes up to 32, and each shows its own shape in a glossy surface.
+- Light a scene with panels, discs, spots and glowing balls. `PbrScene::lamps` takes up to 64, and each shows its own shape in a
+  glossy surface unless you turn `Lamp::highlights` off.
   They work in the browser too, where they cast no shadow.
 - Export films faster: draw the next frame while the last reads back.
   `Headless::reel` holds the frames in flight, `record` draws one and hands you finished pictures in order, and `finish` gives you

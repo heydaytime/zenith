@@ -428,6 +428,10 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
         .next()
         .map(|(texture, _)| sampling(&texture.sampler()))
         .unwrap_or_default();
+    let shine = material
+        .extension_value("KHR_materials_specular")
+        .and_then(|specular| specular.get("specularFactor")?.as_f64())
+        .map_or(1.0, |value| value as f32);
     let coat = material.extension_value("KHR_materials_clearcoat");
     let coated = |key: &str| {
         coat.and_then(|coat| coat.get(key)?.as_f64())
@@ -450,7 +454,9 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
         double_sided: material.double_sided(),
         coat: coated("clearcoatFactor"),
         coat_roughness: coated("clearcoatRoughnessFactor"),
+        coat_mapped: shares_map(coat, &pbr),
         sampling,
+        reflectance: 0.04 * shine,
         ..MaterialDesc::default()
     };
     Ok(MaterialData {
@@ -458,6 +464,17 @@ fn material_data(path: &str, material: &gltf::Material<'_>) -> Result<MaterialDa
         desc,
         images: textures.map(|texture| texture.map(|(texture, _)| texture.source().index())),
     })
+}
+
+fn shares_map(
+    coat: Option<&gltf::json::Value>,
+    pbr: &gltf::material::PbrMetallicRoughness<'_>,
+) -> bool {
+    let index = coat.and_then(|coat| coat.get("clearcoatTexture")?.get("index")?.as_u64());
+    let shared = pbr
+        .metallic_roughness_texture()
+        .map(|info| info.texture().index() as u64);
+    index.is_some() && index == shared
 }
 
 fn glass(material: &gltf::Material<'_>) -> Option<Glass> {

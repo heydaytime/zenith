@@ -1,3 +1,4 @@
+mod bends;
 mod environment;
 mod geometry;
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,6 +14,7 @@ pub use geometry::{
     Batch, BatchId, CAMERA_VIEW, GpuInstance, Instance, MaterialId, MeshId, MeshRecord, VIEWS,
 };
 
+pub use bends::{BEND_ROWS, BendId};
 pub use skins::{Influence, JointsId, SkinId};
 
 use zenith_core::assets::AssetServer;
@@ -32,6 +34,7 @@ use crate::hdr::HdrImage;
 use crate::lamps::{GpuLamp, Lamp, MAX_LAMPS, fit_texture};
 use crate::layouts::{PbrLayouts, entry};
 use crate::material::{GpuMaterial, MaterialDesc, ProgramId, Variant};
+use crate::pack::Sphere;
 use geometry::{Geometry, GeometryLimits};
 use resources::ShadowResources;
 use skins::Skins;
@@ -101,6 +104,7 @@ pub struct EnvironmentLighting {
     pub sky: f32,
     pub rotation: f32,
     pub sky_blur: f32,
+    pub backdrop: Option<Vec3>,
 }
 
 impl Default for EnvironmentLighting {
@@ -111,6 +115,7 @@ impl Default for EnvironmentLighting {
             sky: 1.0,
             rotation: 0.0,
             sky_blur: 0.0,
+            backdrop: None,
         }
     }
 }
@@ -181,6 +186,7 @@ pub(crate) struct ShadingUniform {
     counts: [u32; 4],
     atmosphere: [f32; 4],
     trace: [f32; 4],
+    backdrop: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -202,7 +208,7 @@ pub(crate) struct MaterialLook {
 impl MaterialLook {
     fn order(self) -> u32 {
         let finish = 2 * self.program + usize::from(self.coated);
-        (finish * Variant::ALL.len() + self.variant.index()) as u32
+        (finish * Variant::COUNT + self.variant.index()) as u32
     }
 }
 
@@ -240,6 +246,8 @@ pub struct PbrScene {
     pub(crate) layouts: PbrLayouts,
     pub(crate) geometry: Geometry,
     pub(crate) skins: Skins,
+    pub(crate) bends: Vec<bends::Bent>,
+    pub(crate) bend_programs: Vec<String>,
     pub(crate) materials: Vec<MaterialSlot>,
     material_buffer: TrackedBuffer,
     pub(crate) programs: Vec<String>,
@@ -449,6 +457,8 @@ impl PbrScene {
             layouts,
             geometry,
             skins,
+            bends: Vec::new(),
+            bend_programs: Vec::new(),
             materials: Vec::with_capacity(config.max_materials as usize),
             material_buffer,
             programs: Vec::new(),
@@ -513,6 +523,51 @@ impl PbrScene {
         let mesh = self.geometry.meshes.len() as u32;
         let record = self.skins.add_mesh(gpu, skin, joints, mesh)?;
         Ok(self.geometry.adopt(record))
+    }
+
+    pub fn add_bend(&mut self, source: impl Into<String>) -> BendId {
+        self.bend_programs.push(source.into());
+        BendId(self.bend_programs.len() as u32 - 1)
+    }
+
+    pub(crate) fn bends_meshes(&self) -> bool {
+        !self.bend_programs.is_empty()
+    }
+
+    pub fn add_bent_mesh(
+        &mut self,
+        gpu: &Gpu,
+        mesh: &MeshData,
+        bend: BendId,
+        rows: &[[f32; 4]],
+        reach: f32,
+    ) -> Result<MeshId, PbrError> {
+        let rest = self.add_mesh(gpu, mesh)?;
+        let rest = *self.mesh(rest);
+        let out = self.skins.take_from_end(rest.vertex_count)?;
+        let id = self.geometry.meshes.len() as u32;
+        self.bends
+            .push(bends::Bent::new(gpu, bend, mesh, &rest, (id, out), rows)?);
+        Ok(self.geometry.adopt(MeshRecord {
+            base_vertex: out as i32,
+            sphere: Sphere {
+                radius: rest.sphere.radius + reach,
+                ..rest.sphere
+            },
+            ..rest
+        }))
+    }
+
+    pub fn set_bend_rows(
+        &mut self,
+        gpu: &Gpu,
+        mesh: MeshId,
+        rows: &[[f32; 4]],
+    ) -> Result<(), PbrError> {
+        match self.bends.iter_mut().find(|bent| bent.mesh == mesh.0) {
+            Some(bent) => bent.set_rows(gpu, rows),
+            None => Ok(()),
+        }
     }
 
     pub fn set_joints(
@@ -624,6 +679,16 @@ impl PbrScene {
         instance: &Instance,
     ) -> Result<(), PbrError> {
         self.geometry.set(batch, index, instance)
+    }
+
+    pub fn set_batch_seen(&mut self, batch: BatchId, seen: bool) {
+        self.geometry.batches[batch.0 as usize].seen = seen;
+        self.geometry.moved = true;
+    }
+
+    pub fn set_batch_drawn(&mut self, batch: BatchId, drawn: bool) {
+        self.geometry.batches[batch.0 as usize].drawn = drawn;
+        self.geometry.moved = true;
     }
 
     pub fn truncate_batch(&mut self, batch: BatchId, count: u32) {
@@ -762,7 +827,7 @@ impl PbrScene {
             self.frusta[1 + index] = Frustum::shadow_volume(&cascade.view_proj);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.place_rays(gpu, self.skins.posed);
+        self.place_rays(gpu, self.skins.posed || !self.bends.is_empty());
         let geometry = &mut self.geometry;
         self.skins
             .upload(gpu, |mesh, sphere| geometry.reshape(mesh, sphere));
@@ -793,6 +858,10 @@ impl PbrScene {
             bytemuck::bytes_of(&self.shading_uniform()),
         );
         Ok(())
+    }
+
+    pub(crate) fn looks(&self) -> impl Iterator<Item = MaterialLook> + '_ {
+        self.materials.iter().map(MaterialSlot::look)
     }
 
     fn shading_uniform(&self) -> ShadingUniform {
@@ -838,6 +907,10 @@ impl PbrScene {
                 f32::from(u8::from(self.tracing.bounce)),
                 self.tracing.roughest_mirror,
             ],
+            backdrop: self
+                .environment
+                .backdrop
+                .map_or([0.0; 4], |color| color.extend(1.0).to_array()),
         }
     }
 }

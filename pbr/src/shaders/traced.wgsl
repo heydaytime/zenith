@@ -4,6 +4,7 @@ const RAY_ANY: u32 = 0x4u;
 const CASTS: u32 = 1u;
 const SEEN: u32 = 2u;
 const ENDLESS: f32 = 1.0e5;
+const LEAST_GLINT: f32 = 0.05;
 const GLASS_TURNS: u32 = 12u;
 const GATHER_TAPS: u32 = 8u;
 const GATHER_REACH: f32 = 0.008;
@@ -97,6 +98,48 @@ fn tint_at(slot: u32, corner: Corner, lod: f32) -> vec4f {
     return texel * materials[material].base_color * unpack_srgb(instances[slot].base_color) * corner.color;
 }
 
+fn vertex_at(slot: u32, primitive: u32, bary: vec2f) -> MeshIn {
+    let first = placed[slot].x + primitive * 3u;
+    let shares = vec3f(1.0 - bary.x - bary.y, bary);
+    var found = MeshIn();
+    for (var turn = 0u; turn < 3u; turn++) {
+        let at = (index_words[first + turn] + placed[slot].y) * VERTEX_WORDS;
+        let corner = corner_of(at / VERTEX_WORDS);
+        found.position += shares[turn] * vec3f(bitcast<f32>(vertex_words[at]), bitcast<f32>(vertex_words[at + 1u]), bitcast<f32>(vertex_words[at + 2u]));
+        found.normal += shares[turn] * corner.normal;
+        found.uv += shares[turn] * corner.uv;
+        found.tangent += shares[turn] * vec4f(bitcast<f32>(vertex_words[at + 8u]), bitcast<f32>(vertex_words[at + 9u]), bitcast<f32>(vertex_words[at + 10u]), bitcast<f32>(vertex_words[at + 11u]));
+        found.color += shares[turn] * corner.color;
+    }
+    return found;
+}
+
+struct Skin {
+    color: vec3f,
+    glow: vec3f,
+    metallic: f32,
+    roughness: f32,
+    reflectance: f32,
+}
+
+fn skin_at(slot: u32, primitive: u32, bary: vec2f, corner: Corner, n: vec3f, lod: f32) -> Skin {
+    let index = instances[slot].ids & 0xffffu;
+    let material = materials[index];
+    let color = tint_at(slot, corner, lod);
+    let glow_texel = textureSampleLevel(material_maps[index * 2u + 1u], linear_repeat, corner.uv, lod).rgb;
+    let glow = glow_texel * material.emissive * material.emissive_strength
+        + unpack_srgb(instances[slot].emissive).rgb * unpack2x16float(instances[slot].surface).y;
+    if (!HIT_PROGRAMS || material.hit_program == 0u) {
+        return Skin(color.rgb, glow, material.metallic, material.roughness, material.reflectance);
+    }
+    let bare = Surface(
+        color, n, n, material.metallic, material.roughness, 1.0, glow, material.alpha_cutoff, material.coat,
+        material.coat_roughness, material.coat_ior, material.coat_darkening, material.reflectance, material.transmission,
+    );
+    let drawn = program_at(material.hit_program, mesh_out(vertex_at(slot, primitive, bary), slot), bare);
+    return Skin(drawn.base_color.rgb, drawn.emissive, drawn.metallic, drawn.perceptual_roughness, drawn.reflectance);
+}
+
 fn let_through(slot: u32, primitive: u32, bary: vec2f, dice: f32) -> bool {
     let material = instances[slot].ids & 0xffffu;
     let alpha = tint_at(slot, triangle_at(slot, primitive, bary), 0.0).a;
@@ -167,24 +210,41 @@ fn sun_open(world: vec3f, geometric: vec3f, facet: vec3f, n_dot_l: f32, view_dep
     return light_past(lifted(world, facet), way, ENDLESS, u.x);
 }
 
-fn lamp_open_from(index: u32, world: vec3f, facet: vec3f, u: vec2f) -> vec3f {
+fn lamp_aim(index: u32, world: vec3f, pixel: vec2f, salt: u32) -> vec4f {
+    let center = lamps[index].center;
+    let radius = lamps[index].half_width;
+    let way = center - world;
+    let far = length(way);
+    let sine = radius / max(far, 1e-9);
+    if (lamp_shape(index) != LAMP_SPOT || sine <= 0.0 || sine >= 1.0) {
+        return vec4f(center, 1.0);
+    }
+    let u = pair(pixel, salt);
+    let rim = sqrt(1.0 - sine * sine);
+    let off = u.x * sine * sine / (1.0 + rim);
+    let aside = sqrt(off * (2.0 - off));
+    let angle = u.y * TAU;
+    let direction = beside(way / far) * vec3f(vec2f(cos(angle), sin(angle)) * aside, 1.0 - off);
+    let reach = far * (1.0 - off - sqrt(max(sine * sine - aside * aside, 0.0)));
+    return vec4f(world + direction * reach, 2.0 / (1.0 + rim));
+}
+
+fn lamp_open_from(index: u32, world: vec3f, facet: vec3f, seen: vec3f, u: vec2f) -> vec3f {
     if ((lamps[index].kind & LAMP_SHADOWS) == 0u) {
         return vec3f(1.0);
     }
     let shape = lamp_shape(index);
     let round = on_disc(u);
-    var aim = lamps[index].center;
-    if (shape == LAMP_SPOT) {
-        aim += beside(normalize(aim - world)) * vec3f(round * lamps[index].half_width, 0.0);
-    } else {
+    var aim = seen;
+    if (shape != LAMP_SPOT) {
         let at = select(u * 2.0 - 1.0, round, shape == LAMP_DISC);
         aim += lamps[index].across * (at.x * lamps[index].half_width) + lamps[index].up * (at.y * lamps[index].half_height);
     }
     return open_toward(world, facet, aim, u.x);
 }
 
-fn lamp_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> vec3f {
-    return lamp_open_from(index, world, facet, pair(pixel, 16u + index));
+fn lamp_open(index: u32, world: vec3f, facet: vec3f, seen: vec3f, pixel: vec2f) -> vec3f {
+    return lamp_open_from(index, world, facet, seen, pair(pixel, 16u + index));
 }
 
 fn point_open(index: u32, world: vec3f, facet: vec3f, pixel: vec2f) -> vec3f {
@@ -211,20 +271,34 @@ struct Seen {
     kept: vec3f,
 }
 
-fn light_found(at: vec3f, n: vec3f, pixel: vec2f, salt: u32) -> vec3f {
+fn glint(n: vec3f, v: vec3f, skin: Skin) -> vec3f {
     let l = shading.sun_direction.xyz;
-    let sun = shading.sun_color.rgb * (max(dot(n, l), 0.0) / PI);
+    let h = normalize(v + l);
+    let n_dot_l = max(dot(n, l), 0.0);
+    let alpha = max(skin.roughness * skin.roughness, LEAST_GLINT);
+    let f0 = mix(vec3f(skin.reflectance), skin.color, skin.metallic);
+    let bright = d_ggx(max(dot(n, h), 0.0), alpha) * v_smith_ggx_correlated(max(dot(n, v), 1e-4), n_dot_l, alpha);
+    return shading.sun_color.rgb * f_schlick(f0, 1.0, max(dot(v, h), 0.0)) * (bright * n_dot_l);
+}
+
+fn light_found(at: vec3f, n: vec3f, v: vec3f, skin: Skin, pixel: vec2f, salt: u32) -> vec3f {
+    let color = skin.color;
+    let l = shading.sun_direction.xyz;
+    let sun = shading.sun_color.rgb * color * (max(dot(n, l), 0.0) / PI) + glint(n, v, skin);
     var weights = luminance(sun);
     let dice = pair(pixel, salt);
     var picked = 0u;
+    var seen = vec3f(0.0);
     var chosen = sun;
     var roll = dice.x;
     for (var index = 0u; LAMPS && index < shading.counts.y; index++) {
-        let light = lamp_diffuse(index, n, at);
+        let aim = lamp_aim(index, at, pixel, salt + 1u);
+        let light = lamp_diffuse(index, n, at, aim) * color;
         let weight = luminance(light);
         weights += weight;
         if (weight > 0.0 && roll * weights < weight) {
             picked = index + 1u;
+            seen = aim.xyz;
             chosen = light;
             roll = roll * weights / weight;
         } else if (weights > 0.0) {
@@ -236,7 +310,7 @@ fn light_found(at: vec3f, n: vec3f, pixel: vec2f, salt: u32) -> vec3f {
     if (weight > 0.0) {
         var open = vec3f(1.0);
         if (picked > 0u) {
-            open = lamp_open_from(picked - 1u, at, n, pair(pixel, salt + 1u));
+            open = lamp_open_from(picked - 1u, at, n, seen, pair(pixel, salt + 1u));
         } else if (shading.sun_direction.w > 0.5) {
             open = light_past(lifted(at, n), l, ENDLESS, dice.y);
         }
@@ -247,7 +321,7 @@ fn light_found(at: vec3f, n: vec3f, pixel: vec2f, salt: u32) -> vec3f {
     let way = beside(n) * vec3f(round, sqrt(max(1.0 - u.x, 0.0)));
     let open = light_past(lifted(at, n), way, ENDLESS, dice.y);
     if (any(open > vec3f(0.0))) {
-        found += sky_toward(way) * open;
+        found += sky_toward(way) * open * color;
     }
     return found;
 }
@@ -326,11 +400,8 @@ fn look(origin: vec3f, direction: vec3f, inside: vec3f, lod: f32, pixel: vec2f, 
             }
         }
         n = select(n, -n, dot(n, seen.way) > 0.0);
-        let color = tint_at(slot, corner, lod).rgb;
-        let glow_texel = textureSampleLevel(material_maps[material * 2u + 1u], linear_repeat, corner.uv, lod).rgb;
-        let glow = glow_texel * materials[material].emissive * materials[material].emissive_strength
-            + unpack_srgb(instances[slot].emissive).rgb * unpack2x16float(instances[slot].surface).y;
-        let light = (color * light_found(at, n, pixel, salt + 1u) + glow) * seen.kept;
+        let skin = skin_at(slot, hit.primitive_index, hit.barycentrics, corner, n, lod);
+        let light = (light_found(at, n, -seen.way, skin, pixel, salt + 1u) + skin.glow) * seen.kept;
         seen.light = light * min(1.0, shading.trace.y / max(luminance(light), 1e-6));
         seen.hit = true;
         return seen;
@@ -448,6 +519,6 @@ fn surroundings(shaded: Shaded, n: vec3f, geometric: vec3f, facet: vec3f, v: vec
     }
     let n_dot_v = max(dot(shaded.coat_normal, v), 1e-4);
     let dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(n_dot_v, sqrt(shaded.coat_alpha)), 0.0).xy;
-    let coat = mix(dfg.x, dfg.y, 0.04) * shaded.coat;
+    let coat = mix(dfg.x, dfg.y, shaded.coat_f0) * shaded.coat;
     return base * (1.0 - coat) + reflection(world, shaded.coat_normal, facet, v, shaded.coat_alpha, pixel, 12u) * coat;
 }

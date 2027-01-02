@@ -137,7 +137,7 @@ fn image_lighting(shaded: Shaded, n: vec3f, geometric: vec3f, v: vec3f, occlusio
     let coat_roughness = sqrt(shaded.coat_alpha);
     let coat_n_dot_v = max(dot(shaded.coat_normal, v), 1e-4);
     let coat_dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(coat_n_dot_v, coat_roughness), 0.0).xy;
-    let coat = mix(coat_dfg.x, coat_dfg.y, 0.04) * shaded.coat;
+    let coat = mix(coat_dfg.x, coat_dfg.y, shaded.coat_f0) * shaded.coat;
     let mirrored = rotate_environment(reflect(-v, shaded.coat_normal), shading.rotation);
     let sheen = textureSampleLevel(specular_cube, linear_clamp, mirrored, shading.environment.w * coat_roughness).rgb;
     return base * (1.0 - coat) + sheen * coat * shading.environment.y * occlusion;
@@ -167,15 +167,25 @@ fn ambient_occlusion(pixel: vec2f) -> f32 {
     return textureLoad(screen_occlusion, min(vec2i(pixel), size - 1), 0).r;
 }
 
+fn toward(n: vec3f, facet: vec3f, v: vec3f) -> vec3f {
+    let least = 0.5 * dot(facet, v);
+    return normalize(n + v * max(least - dot(n, v), 0.0));
+}
+
 fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) -> vec3f {
     let to_eye = frame.position.xyz - in.world;
     let distance = length(to_eye);
     let v = to_eye / distance;
-    let n = surface.normal;
     let facet = flat_normal * select(-1.0, 1.0, dot(flat_normal, v) > 0.0);
+    var n = surface.normal;
+    var coat_normal = surface.geometric_normal;
+    if (TRACED) {
+        n = toward(n, facet, v);
+        coat_normal = toward(coat_normal, facet, v);
+    }
     var shaded: Shaded;
     shaded.diffuse_color = surface.base_color.rgb * (1.0 - surface.metallic);
-    var dielectric = 0.04;
+    var dielectric = surface.reflectance;
     var clear = 0.0;
     if (GLASS && surface.transmission > 0.0) {
         clear = surface.transmission * (1.0 - surface.metallic);
@@ -183,14 +193,30 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
         dielectric = fresnel_of(1.0, materials[instance_material(instances[in.instance])].ior);
     }
     shaded.f0 = mix(vec3f(dielectric), surface.base_color.rgb, surface.metallic);
+    if (COATED && surface.coat > 0.0) {
+        let bare = (surface.coat_ior - 1.0) / (surface.coat_ior + 1.0);
+        shaded.coat_f0 = bare * bare;
+        let amount = surface.coat * surface.coat_darkening;
+        if (amount > 0.0) {
+            let seen = f_schlick_scalar(shaded.coat_f0, 1.0, max(dot(n, v), 0.0));
+            let spread = mix(1.0, surface.perceptual_roughness, surface.metallic);
+            let kept = mix(vec3f(1.0), coat_absorption(surface.base_color.rgb, spread, seen, surface.coat_ior), amount);
+            shaded.diffuse_color *= kept;
+            shaded.f0 *= kept;
+        }
+    }
     shaded.f90 = clamp(dot(shaded.f0, vec3f(50.0 * 0.33)), 0.0, 1.0);
     shaded.alpha = alpha;
     shaded.perceptual_roughness = sqrt(alpha);
     shaded.n_dot_v = max(dot(n, v), 1e-4);
     shaded.dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(shaded.n_dot_v, shaded.perceptual_roughness), 0.0).xy;
     shaded.energy_compensation = vec3f(1.0) + shaded.f0 * (1.0 / max(shaded.dfg.y, 1e-3) - 1.0);
+    shaded.lit_color = shaded.diffuse_color;
+    if (TRACED) {
+        shaded.lit_color *= vec3f(1.0) - mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0);
+    }
     shaded.coat = surface.coat;
-    shaded.coat_normal = surface.geometric_normal;
+    shaded.coat_normal = coat_normal;
     shaded.coat_alpha = max(surface.coat_roughness * surface.coat_roughness, MIN_ALPHA);
     let view_depth = frame.position.w / max(in.clip.z, 1e-9);
     let l = shading.sun_direction.xyz;
@@ -205,9 +231,10 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
     let contact = select(mix(1.0, ambient_occlusion(in.clip.xy), 0.6), 1.0, TRACED);
     color += point_lighting(shaded, n, v, in.world, facet, in.clip.xy, view_depth) * contact;
     for (var index = 0u; LAMPS && index < shading.counts.y; index++) {
-        let light = lamp_lighting(index, shaded, n, v, in.world);
+        let aim = lamp_aim(index, in.world, in.clip.xy, 16u + index);
+        let light = lamp_lighting(index, shaded, n, v, in.world, aim);
         if (any(light > vec3f(0.0))) {
-            color += light * contact * lamp_open(index, in.world, facet, in.clip.xy);
+            color += light * contact * lamp_open(index, in.world, facet, aim.xyz, in.clip.xy);
         }
     }
     color += surroundings(shaded, n, surface.geometric_normal, facet, v, in.world, in.clip.xy, surface.occlusion);
@@ -237,6 +264,7 @@ fn fs_sky(in: FullscreenOut) -> @location(0) vec4f {
     let far = frame.inv_view_proj * vec4f(ndc, 1e-6, 1.0);
     let direction = normalize(far.xyz / far.w - frame.position.xyz);
     let lookup = rotate_environment(direction, shading.rotation);
-    let sky = textureSampleLevel(radiance_cube, linear_clamp, lookup, shading.rotation.z).rgb * shading.environment.z;
+    let around = textureSampleLevel(radiance_cube, linear_clamp, lookup, shading.rotation.z).rgb * shading.environment.z;
+    let sky = select(around, shading.backdrop.rgb, shading.backdrop.a > 0.0);
     return vec4f(mix(sky, fog_color(direction), fog_amount(direction, 2000.0) * shading.atmosphere.z), 1.0);
 }

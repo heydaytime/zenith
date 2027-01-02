@@ -31,13 +31,20 @@ struct Material {
     ior: f32,
     thickness: f32,
     absorption: vec3f,
+    reflectance: f32,
+    coat_ior: f32,
+    coat_darkening: f32,
+    hit_program: u32,
     pad: u32,
 }
 
 const FLAG_NORMAL_MAP: u32 = 1u;
 const FLAG_DITHERED: u32 = 8u;
+const FLAG_PLAIN_VERTICES: u32 = 16u;
+const FLAG_COAT_MAP: u32 = 32u;
 
 override ALPHA_MASK: bool = false;
+override BY_NORMALS: bool = false;
 
 @group(1) @binding(0) var<storage, read> instances: array<Instance>;
 @group(1) @binding(1) var<storage, read> visible: array<u32>;

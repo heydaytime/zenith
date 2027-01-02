@@ -185,7 +185,11 @@ impl Rays {
 
     pub(crate) fn place(&mut self, gpu: &Gpu, geometry: &Geometry, masked: impl Fn(u32) -> bool) {
         let mut next = 0;
-        for batch in geometry.batches.iter().filter(|batch| batch.count > 0) {
+        for batch in geometry
+            .batches
+            .iter()
+            .filter(|batch| batch.count > 0 && (batch.shadows || batch.seen))
+        {
             let Some(solid) = self.solid(gpu, geometry, batch.mesh.0) else {
                 continue;
             };
@@ -195,7 +199,8 @@ impl Rays {
             } else {
                 wgpu::AccelerationStructureInstanceFlags::FORCE_OPAQUE
             };
-            let mask = if batch.shadows { CASTS | SEEN } else { SEEN };
+            let flag = |on: bool, bit: u8| if on { bit } else { 0 };
+            let mask = flag(batch.shadows, CASTS) | flag(batch.seen, SEEN);
             for slot in batch.first..batch.first + batch.count {
                 let world = geometry.placement(slot);
                 let volume = world.matrix3.determinant();

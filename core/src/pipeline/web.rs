@@ -146,6 +146,18 @@ impl Gpu {
         )
     }
 
+    pub fn render_pipelines<T>(
+        &self,
+        wanted: &[T],
+        describe: impl Fn(&T, &mut dyn FnMut(&wgpu::RenderPipelineDescriptor<'_>)),
+    ) -> Vec<RenderPipeline> {
+        let mut made = Vec::with_capacity(wanted.len());
+        for item in wanted {
+            describe(item, &mut |desc| made.push(self.render_pipeline(desc)));
+        }
+        made
+    }
+
     pub fn compute_pipeline(&self, desc: &wgpu::ComputePipelineDescriptor<'_>) -> ComputePipeline {
         let module = desc.module.clone();
         compile(

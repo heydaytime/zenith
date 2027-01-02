@@ -16,13 +16,14 @@ const LAMP_SPOT: u32 = 2u;
 const LAMP_SHAPE: u32 = 0xffu;
 const LAMP_TWO_SIDED: u32 = 0x100u;
 const LAMP_SHADOWS: u32 = 0x200u;
+const LAMP_MATTE: u32 = 0x400u;
 const DISC_CORNERS: u32 = 12u;
 const DISC_REACH: f32 = 1.0233267;
 const FIT_SIDE: f32 = 32.0;
 
 override LAMPS: bool = true;
 
-@group(3) @binding(10) var<uniform> lamps: array<Lamp, 32>;
+@group(3) @binding(10) var<uniform> lamps: array<Lamp, 64>;
 @group(3) @binding(11) var lamp_fit: texture_2d<f32>;
 
 fn lamp_shape(index: u32) -> u32 {
@@ -122,10 +123,10 @@ fn lamp_reaches(index: u32, to_light: vec3f) -> bool {
     return (lamps[index].kind & LAMP_TWO_SIDED) != 0u || dot(to_light, lamp_facing(index)) < 0.0;
 }
 
-fn lamp_diffuse(index: u32, n: vec3f, world: vec3f) -> vec3f {
+fn lamp_diffuse(index: u32, n: vec3f, world: vec3f, aim: vec4f) -> vec3f {
     let to_light = lamps[index].center - world;
     if (lamp_shape(index) == LAMP_SPOT) {
-        return spot_light(index, to_light) * (max(dot(n, normalize(to_light)), 0.0) / PI);
+        return spot_light(index, to_light) * (aim.w * max(dot(n, normalize(aim.xyz - world)), 0.0) / PI);
     }
     if (!lamp_reaches(index, to_light)) {
         return vec3f(0.0);
@@ -134,12 +135,15 @@ fn lamp_diffuse(index: u32, n: vec3f, world: vec3f) -> vec3f {
     return lamps[index].light * (lamp_share(index, world, surface_frame(n, n)) * window);
 }
 
-fn lamp_lighting(index: u32, shaded: Shaded, n: vec3f, v: vec3f, world: vec3f) -> vec3f {
+fn lamp_lighting(index: u32, shaded: Shaded, n: vec3f, v: vec3f, world: vec3f, aim: vec4f) -> vec3f {
+    if ((lamps[index].kind & LAMP_MATTE) != 0u) {
+        return shaded.lit_color * (1.0 - shaded.coat * f_schlick_scalar(shaded.coat_f0, 1.0, shaded.n_dot_v)) * lamp_diffuse(index, n, world, aim);
+    }
     let to_light = lamps[index].center - world;
     if (lamp_shape(index) == LAMP_SPOT) {
         let inverse_distance = inverseSqrt(max(dot(to_light, to_light), 1e-6));
         let alpha = min(shaded.alpha + 0.5 * lamps[index].half_width * inverse_distance, 1.0);
-        return point_light(shaded, n, v, to_light * inverse_distance, alpha) * spot_light(index, to_light);
+        return point_light(shaded, n, v, normalize(aim.xyz - world), alpha) * spot_light(index, to_light) * aim.w;
     }
     if (!lamp_reaches(index, to_light)) {
         return vec3f(0.0);
@@ -147,12 +151,12 @@ fn lamp_lighting(index: u32, shaded: Shaded, n: vec3f, v: vec3f, world: vec3f) -
     let frame_of_n = surface_frame(n, v);
     let response = mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0) * shaded.energy_compensation;
     let lobe = lobe_fit(shaded.n_dot_v, shaded.perceptual_roughness) * frame_of_n;
-    var base = shaded.diffuse_color * lamp_share(index, world, frame_of_n) + response * lamp_share(index, world, lobe);
+    var base = shaded.lit_color * lamp_share(index, world, frame_of_n) + response * lamp_share(index, world, lobe);
     if (COATED && shaded.coat > 0.0) {
         let n_dot_v = max(dot(shaded.coat_normal, v), 1e-4);
         let roughness = sqrt(shaded.coat_alpha);
         let dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(n_dot_v, roughness), 0.0).xy;
-        let coat = mix(dfg.x, dfg.y, 0.04) * shaded.coat;
+        let coat = mix(dfg.x, dfg.y, shaded.coat_f0) * shaded.coat;
         let coat_lobe = lobe_fit(n_dot_v, roughness) * surface_frame(shaded.coat_normal, v);
         base = base * (1.0 - coat) + vec3f(coat * lamp_share(index, world, coat_lobe));
     }
