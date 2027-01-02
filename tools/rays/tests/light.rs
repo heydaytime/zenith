@@ -4,7 +4,7 @@ use zenith_core::camera::Camera;
 use zenith_core::glam::{Affine3A, Quat, UVec2, Vec3};
 use zenith_core::mesh::{MeshData, cube, plane, uv_sphere};
 use zenith_pbr::material::{Glass, MaterialDesc};
-use zenith_pbr::{Instance, Lamp, LampShape, PbrError, PbrScene};
+use zenith_pbr::{Influence, Instance, Lamp, LampShape, MorphTarget, PbrError, PbrScene};
 use zenith_rays::{Stage, Studio};
 
 const SIZE: UVec2 = UVec2::new(32, 32);
@@ -536,4 +536,111 @@ fn colored_glass_throws_a_colored_shadow() {
     near("thin blue", light[1].z, 0.25 * pane, 0.01);
     near("solid red", light[2].x, 0.8 * 0.96 * 0.96, 0.01);
     near("solid blue", light[2].z, 0.1 * 0.25 * 0.96 * 0.96, 0.01);
+}
+
+#[test]
+fn a_pane_tints_what_is_behind_it() {
+    let mut studio = Studio::open().unwrap();
+    for (trace, blended, panes) in [(true, false, 1), (true, true, 1), (false, true, 2)] {
+        let mut scene = bare(&studio, trace, dark);
+        let glow = MaterialDesc {
+            emissive: [1.0; 3],
+            emissive_strength: 2.0,
+            ..surface(0.0, 0.0, 1.0)
+        };
+        let wall = panel(9.0, 0.1, Vec3::Y * -2.0);
+        put(&studio, &mut scene, &cube(1.0), glow, wall).unwrap();
+        for height in 0..panes {
+            let tint = [1.0, 0.5, 0.25];
+            let glass = Glass {
+                thickness: 0.0,
+                depth_color: if blended { tint } else { [1.0; 3] },
+                blended,
+                ..Glass::default()
+            };
+            let [red, green, blue] = if blended { [0.2; 3] } else { tint };
+            let look = MaterialDesc {
+                base_color: [red, green, blue, 1.0],
+                ..glassy(0.0, glass)
+            };
+            let at = Affine3A::from_translation(Vec3::Y * height as f32);
+            put(&studio, &mut scene, &plane(4.0, 1), look, at).unwrap();
+        }
+        let mut stage = studio.stage(scene, close_up(Vec3::Y * 6.0, Vec3::ZERO));
+        let seen = studio.shoot(&mut stage, SIZE, 16).unwrap().mean();
+        let kept = [1.0, 0.5, 0.25].map(|tint: f32| 2.0 * (tint * 0.96 / 1.04).powi(panes));
+        let what = format!("traced {trace}, blended {blended}, {panes} panes");
+        near(&format!("{what}, red"), seen.x, kept[0], 0.01);
+        near(&format!("{what}, green"), seen.y, kept[1], 0.01);
+        near(&format!("{what}, blue"), seen.z, kept[2], 0.01);
+    }
+}
+
+#[test]
+fn a_morphed_mesh_moves_its_shadow_and_carries_on_through_a_skin() {
+    let mut studio = Studio::open().unwrap();
+    let eye = Vec3::new(0.0, 1.0, 5.0);
+    let lit_floor = |studio: &Studio| {
+        let mut scene = bare(studio, true, dark);
+        scene.tracing.bounce = false;
+        scene.sun.illuminance = 3.0;
+        scene.sun.direction = Vec3::Y;
+        let floor = surface(0.8, 0.0, 1.0);
+        put(
+            studio,
+            &mut scene,
+            &plane(40.0, 1),
+            floor,
+            Affine3A::IDENTITY,
+        )
+        .unwrap();
+        scene
+    };
+    let mut bare_floor = studio.stage(lit_floor(&studio), close_up(eye, Vec3::ZERO));
+    let open = studio.shoot(&mut bare_floor, SIZE, 16).unwrap().mean().x;
+    for skinned in [false, true] {
+        let mut scene = lit_floor(&studio);
+        let gpu = studio.gpu();
+        let cover = cube(1.0);
+        let rest = scene.add_mesh(gpu, &cover).unwrap();
+        let aside = MorphTarget {
+            positions: vec![[6.0, 0.0, 0.0]; cover.vertices.len()],
+            normals: Vec::new(),
+        };
+        let morph = scene.add_morph(gpu, rest, &cover, &[aside]).unwrap();
+        let morphed = scene.add_morphed_mesh(gpu, morph).unwrap();
+        let whole = Influence {
+            joints: [0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let mesh = if skinned {
+            let skin = scene
+                .add_skin(gpu, rest, &cover, &vec![whole; cover.vertices.len()])
+                .unwrap();
+            let joints = scene.add_joints(1).unwrap();
+            let lift = Affine3A::from_translation(Vec3::Y * 3.0);
+            scene.set_joints(joints, &[lift]).unwrap();
+            scene.add_skinned_morph(gpu, skin, joints, morphed).unwrap()
+        } else {
+            morphed
+        };
+        let look = scene.add_material(gpu, surface(0.5, 0.0, 1.0)).unwrap();
+        let batch = scene.add_batch(mesh, look, 1, true).unwrap();
+        let up = if skinned { 0.0 } else { 3.0 };
+        scene
+            .push_instance(
+                batch,
+                &Instance::new(Affine3A::from_translation(Vec3::Y * up)),
+            )
+            .unwrap();
+        let mut stage = studio.stage(scene, close_up(eye, Vec3::ZERO));
+        let seen = [0.0, 1.0, 0.0].map(|weight| {
+            let scene = &mut stage.world.scene;
+            scene.set_morph(studio.gpu(), morphed, &[weight]).unwrap();
+            studio.shoot(&mut stage, SIZE, 16).unwrap().mean().x
+        });
+        println!("skinned {skinned}: covered, aside, covered again: {seen:?}");
+        assert!(seen[0] < 1e-3 && seen[2] < 1e-3, "{seen:?}");
+        near("aside", seen[1], open, 0.001);
+    }
 }

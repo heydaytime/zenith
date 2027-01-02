@@ -9,13 +9,13 @@
     "brotliBytes": 397837
   },
   "default": {
-    "brotliBytes": 579111
+    "brotliBytes": 589004
   },
   "diorama,library,magazine,planet": {
     "brotliBytes": 296220
   },
   "forge": {
-    "brotliBytes": 361988
+    "brotliBytes": 371169
   },
   "lab": {
     "brotliBytes": 191835

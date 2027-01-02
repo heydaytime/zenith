@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use zenith_core::glam::Vec3;
-use zenith_gltf::{GltfError, ImageSource, ModelData, parse_document, resolve_buffers};
+use zenith_gltf::{GltfError, ImageSource, ModelData, Pose, parse_document, resolve_buffers};
 use zenith_pbr::material::Glass;
 
 const TRIANGLE: &str = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA=";
@@ -168,10 +168,40 @@ fn glass_keeps_its_refraction_and_the_color_of_its_depth() {
             thickness: 0.2,
             depth_color: [0.5, 1.0, 0.25],
             color_depth: 3.0,
+            blended: false,
         })
     );
     let pane = read(pane).unwrap();
     assert_eq!((pane.ior, pane.thickness), (1.5, 0.0));
     assert!(pane.color_depth.is_infinite());
     assert_eq!(read("{}"), None);
+}
+
+#[test]
+fn morph_targets_and_their_clip_survive_parsing() {
+    let json = document("{}", "", r#"[{"mesh": 0}]"#)
+        .replace(
+            r#""material": 0}"#,
+            r#""material": 0, "targets": [{"POSITION": 0}]}"#,
+        )
+        .replace(
+            r#""type": "SCALAR"}"#,
+            r#""type": "SCALAR"},
+    {"bufferView": 0, "byteOffset": 8, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]},
+    {"bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 2, "type": "SCALAR"}"#,
+        )
+        .replace(
+            r#""scene": 0"#,
+            r#""scene": 0,
+  "animations": [{"channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}], "samplers": [{"input": 2, "output": 3}]}]"#,
+        );
+    let model = build(&json).unwrap();
+    let shape = &model.primitives[0];
+    assert_eq!(shape.morphs.len(), 1);
+    let moved: Vec<[f32; 3]> = shape.mesh.vertices.iter().map(|v| v.position).collect();
+    assert_eq!(shape.morphs[0].positions, moved);
+    assert_eq!(model.nodes[0].weights, [0.0]);
+    let mut pose = Pose::rest(&model.nodes);
+    model.clips[0].apply(0.25, &mut pose);
+    assert_eq!(pose.weights, [[0.75]]);
 }

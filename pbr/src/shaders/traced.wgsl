@@ -168,7 +168,7 @@ fn light_past(origin: vec3f, direction: vec3f, limit: f32, dice: f32) -> vec3f {
                 let lost = fresnel_of(cosine, materials[material].ior);
                 let thin = materials[material].thickness <= 0.0;
                 if (thin || maybe.front_face) {
-                    kept *= tint_at(slot, corner, 0.0).rgb * clear;
+                    kept *= pane_tint(material, tint_at(slot, corner, 0.0).rgb) * clear;
                 }
                 kept *= select(1.0 - lost, (1.0 - lost) / (1.0 + lost), thin);
                 if (!thin) {
@@ -393,7 +393,7 @@ fn look(origin: vec3f, direction: vec3f, inside: vec3f, lod: f32, pixel: vec2f, 
                     seen.way = beyond_side(back - n * (2.0 * dot(back, n)), -n);
                 }
                 if (!leaving) {
-                    seen.kept *= tint_at(slot, corner, lod).rgb;
+                    seen.kept *= pane_tint(material, tint_at(slot, corner, lod).rgb);
                 }
                 from_here = lifted(at, -n);
                 continue;

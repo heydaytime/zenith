@@ -187,10 +187,14 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
     shaded.diffuse_color = surface.base_color.rgb * (1.0 - surface.metallic);
     var dielectric = surface.reflectance;
     var clear = 0.0;
+    let glass = instance_material(instances[in.instance]);
     if (GLASS && surface.transmission > 0.0) {
         clear = surface.transmission * (1.0 - surface.metallic);
         shaded.diffuse_color *= 1.0 - surface.transmission;
-        dielectric = fresnel_of(1.0, materials[instance_material(instances[in.instance])].ior);
+        dielectric = fresnel_of(1.0, materials[glass].ior);
+        if (materials[glass].thickness <= 0.0) {
+            dielectric = 2.0 * dielectric / (1.0 + dielectric);
+        }
     }
     shaded.f0 = mix(vec3f(dielectric), surface.base_color.rgb, surface.metallic);
     if (COATED && surface.coat > 0.0) {
@@ -211,6 +215,10 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
     shaded.n_dot_v = max(dot(n, v), 1e-4);
     shaded.dfg = textureSampleLevel(dfg_lut, linear_clamp, vec2f(shaded.n_dot_v, shaded.perceptual_roughness), 0.0).xy;
     shaded.energy_compensation = vec3f(1.0) + shaded.f0 * (1.0 / max(shaded.dfg.y, 1e-3) - 1.0);
+    let returned = min(mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0) * shaded.energy_compensation, vec3f(1.0));
+    if (LAYER == 1u) {
+        return pane_tint(glass, surface.base_color.rgb) * (vec3f(1.0) - returned) * clear;
+    }
     shaded.lit_color = shaded.diffuse_color;
     if (TRACED) {
         shaded.lit_color *= vec3f(1.0) - mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0);
@@ -238,12 +246,13 @@ fn shade_surface(in: MeshOut, surface: Surface, alpha: f32, flat_normal: vec3f) 
         }
     }
     color += surroundings(shaded, n, surface.geometric_normal, facet, v, in.world, in.clip.xy, surface.occlusion);
-    if (GLASS && clear > 0.0) {
-        let returned = min(mix(shaded.dfg.xxx, shaded.dfg.yyy, shaded.f0) * shaded.energy_compensation, vec3f(1.0));
-        let material = instance_material(instances[in.instance]);
-        color += beyond_glass(material, in.world, n, facet, v, alpha, in.clip.xy) * surface.base_color.rgb * (vec3f(1.0) - returned) * clear;
+    if (GLASS && LAYER == 0u && clear > 0.0) {
+        color += beyond_glass(glass, in.world, n, facet, v, alpha, in.clip.xy) * surface.base_color.rgb * (vec3f(1.0) - returned) * clear;
     }
     color += surface.emissive;
+    if (LAYER == 2u) {
+        return color * (1.0 - fog_amount(-v, distance));
+    }
     return mix(color, fog_color(-v), fog_amount(-v, distance));
 }
 

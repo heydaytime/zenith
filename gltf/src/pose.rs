@@ -28,6 +28,7 @@ pub struct NodeData {
     pub name: String,
     pub parent: Option<usize>,
     pub rest: Placement,
+    pub weights: Vec<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +49,7 @@ pub enum Keys {
     Translation(Vec<Vec3>),
     Rotation(Vec<Quat>),
     Scale(Vec<Vec3>),
+    Weights(Vec<f32>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,16 @@ pub struct ClipData {
 trait Blend: Copy {
     fn mix(self, other: Self, share: f32) -> Self;
     fn hermite(values: [Self; 4], weights: [f32; 4]) -> Self;
+}
+
+impl Blend for f32 {
+    fn mix(self, other: Self, share: f32) -> Self {
+        self + (other - self) * share
+    }
+
+    fn hermite(values: [Self; 4], weights: [f32; 4]) -> Self {
+        values.into_iter().zip(weights).map(|(v, w)| v * w).sum()
+    }
 }
 
 impl Blend for Vec3 {
@@ -97,26 +109,35 @@ impl Blend for Quat {
 }
 
 fn sample<T: Blend>(times: &[f32], values: &[T], easing: Easing, time: f32) -> Option<T> {
+    sample_by(times, easing, time, |at| values.get(at).copied())
+}
+
+fn sample_by<T: Blend>(
+    times: &[f32],
+    easing: Easing,
+    time: f32,
+    values: impl Fn(usize) -> Option<T>,
+) -> Option<T> {
     let value = |key: usize| match easing {
-        Easing::Cubic => values.get(key * 3 + 1),
-        Easing::Step | Easing::Linear => values.get(key),
+        Easing::Cubic => values(key * 3 + 1),
+        Easing::Step | Easing::Linear => values(key),
     };
     let next = times.partition_point(|key| *key <= time);
     if next == 0 {
-        return value(0).copied();
+        return value(0);
     }
-    let from = *value(next - 1)?;
+    let from = value(next - 1)?;
     if next == times.len() || easing == Easing::Step {
         return Some(from);
     }
-    let to = *value(next)?;
+    let to = value(next)?;
     let span = times[next] - times[next - 1];
     let share = (time - times[next - 1]) / span;
     if easing == Easing::Linear {
         return Some(from.mix(to, share));
     }
-    let leaving = *values.get((next - 1) * 3 + 2)?;
-    let arriving = *values.get(next * 3)?;
+    let leaving = values((next - 1) * 3 + 2)?;
+    let arriving = values(next * 3)?;
     let (squared, cubed) = (share * share, share * share * share);
     Some(T::hermite(
         [from, leaving, to, arriving],
@@ -147,6 +168,16 @@ impl ClipData {
                         placement.rotation = value;
                     }
                 }
+                Keys::Weights(keys) => {
+                    let weights = &mut pose.weights[channel.node];
+                    let count = weights.len();
+                    for (target, weight) in weights.iter_mut().enumerate() {
+                        let values = |at: usize| keys.get(at * count + target).copied();
+                        if let Some(value) = sample_by(times, easing, time, values) {
+                            *weight = value;
+                        }
+                    }
+                }
                 Keys::Scale(keys) => {
                     if let Some(value) = sample(times, keys, easing, time) {
                         placement.scale = value;
@@ -160,12 +191,14 @@ impl ClipData {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub placements: Vec<Placement>,
+    pub weights: Vec<Vec<f32>>,
 }
 
 impl Pose {
     pub fn rest(nodes: &[NodeData]) -> Self {
         Self {
             placements: nodes.iter().map(|node| node.rest).collect(),
+            weights: nodes.iter().map(|node| node.weights.clone()).collect(),
         }
     }
 
@@ -205,6 +238,7 @@ mod tests {
                 translation: Vec3::X * x,
                 ..Placement::default()
             },
+            weights: vec![0.0; 2],
         };
         [node("shoulder", None, 1.0), node("elbow", Some(0), 2.0)]
     }
@@ -241,6 +275,14 @@ mod tests {
         assert!((at(1.5) - 0.5).abs() < 1.0e-6);
         assert!(at(1.1) < 0.05);
         assert_eq!(at(2.0), 1.0);
+    }
+
+    #[test]
+    fn a_clip_blends_every_morph_weight_on_its_own() {
+        let mut pose = Pose::rest(&arm());
+        let keys = Keys::Weights(vec![0.0, 1.0, 1.0, 0.5]);
+        channel(Easing::Linear, keys).apply(1.5, &mut pose);
+        assert_eq!(pose.weights, [vec![0.0, 0.0], vec![0.5, 0.75]]);
     }
 
     #[test]

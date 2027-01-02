@@ -1,5 +1,4 @@
 struct Influence {
-    vertex: u32,
     joints_low: u32,
     joints_high: u32,
     weights_low: u32,
@@ -9,6 +8,7 @@ struct Influence {
 struct Skinned {
     influence: u32,
     joints: u32,
+    vertex: u32,
 }
 
 struct Affine {
@@ -69,7 +69,7 @@ fn skin(@builtin(global_invocation_id) id: vec3u) {
     row0 /= total;
     row1 /= total;
     row2 /= total;
-    let source = influences[index].vertex * STRIDE;
+    let source = skinned[slot].vertex * STRIDE;
     let out = slot * STRIDE;
     let rest = vec4f(read_vec3(source), 1.0);
     let position = vec3f(dot(row0, rest), dot(row1, rest), dot(row2, rest));

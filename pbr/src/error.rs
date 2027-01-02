@@ -30,6 +30,10 @@ pub enum PbrError {
     InfluenceCount { vertices: u32, influences: u32 },
     #[error("the skeleton has {expected} joints but {given} were given")]
     JointCount { expected: u32, given: u32 },
+    #[error("a morph target of a mesh of {vertices} vertices was given {given}")]
+    MorphTarget { vertices: u32, given: u32 },
+    #[error("the mesh has {expected} morph targets but {given} weights were given")]
+    MorphWeights { expected: u32, given: u32 },
     #[error("the material was added with {expected} program rows but given {given}")]
     ProgramRows { expected: u32, given: u32 },
     #[error("environment `{path}`: {source}")]

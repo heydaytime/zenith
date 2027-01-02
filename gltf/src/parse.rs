@@ -7,7 +7,7 @@ use zenith_core::mesh::{MeshData, Vertex};
 use zenith_core::wgpu;
 use zenith_pbr::material::{AlphaMode, Glass, MaterialDesc, Sampling, gltf_tangents};
 
-use zenith_pbr::Influence;
+use zenith_pbr::{Influence, MorphTarget};
 
 use crate::error::GltfError;
 use crate::pose::{Channel, ClipData, Easing, Keys, NodeData, Placement, SkinData};
@@ -56,6 +56,7 @@ pub struct PrimitiveData {
     pub mesh: MeshData,
     pub material: Option<usize>,
     pub influences: Vec<Influence>,
+    pub morphs: Vec<MorphTarget>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +211,24 @@ impl ModelData {
     }
 }
 
+fn morph_weights(node: &gltf::Node<'_>) -> Vec<f32> {
+    let Some(mesh) = node.mesh() else {
+        return Vec::new();
+    };
+    let targets = mesh
+        .primitives()
+        .map(|primitive| primitive.morph_targets().len())
+        .max()
+        .unwrap_or_default();
+    let mut weights = node
+        .weights()
+        .or_else(|| mesh.weights())
+        .unwrap_or_default()
+        .to_vec();
+    weights.resize(targets, 0.0);
+    weights
+}
+
 fn node_data(node: &gltf::Node<'_>, parent: Option<usize>) -> NodeData {
     let (translation, rotation, scale) = node.transform().decomposed();
     NodeData {
@@ -220,6 +239,7 @@ fn node_data(node: &gltf::Node<'_>, parent: Option<usize>) -> NodeData {
             rotation: Quat::from_array(rotation).normalize(),
             scale: scale.into(),
         },
+        weights: morph_weights(node),
     }
 }
 
@@ -290,7 +310,7 @@ fn clip_data(
                 Keys::Rotation(values.into_f32().map(Quat::from_array).collect())
             }
             ReadOutputs::Scales(values) => Keys::Scale(values.map(Vec3::from).collect()),
-            ReadOutputs::MorphTargetWeights(_) => continue,
+            ReadOutputs::MorphTargetWeights(values) => Keys::Weights(values.into_f32().collect()),
         };
         channels.push(Channel {
             node,
@@ -496,6 +516,7 @@ fn glass(material: &gltf::Material<'_>) -> Option<Glass> {
         thickness: number(volume, "thicknessFactor").unwrap_or(0.0),
         depth_color,
         color_depth: number(volume, "attenuationDistance").unwrap_or(f32::INFINITY),
+        blended: false,
     })
 }
 
@@ -599,6 +620,35 @@ fn primitive_data(
     if !rounded && !influences.is_empty() {
         influences = indices.iter().map(|&at| influences[at as usize]).collect();
     }
+    let morphs = reader
+        .read_morph_targets()
+        .map(|(moved, turned, _)| {
+            let moved: Vec<[f32; 3]> =
+                moved.map_or_else(|| vec![[0.0; 3]; count], Iterator::collect);
+            if rounded {
+                return MorphTarget {
+                    positions: moved,
+                    normals: turned.map(Iterator::collect).unwrap_or_default(),
+                };
+            }
+            let shape: Vec<[f32; 3]> = positions
+                .iter()
+                .zip(&moved)
+                .map(|(rest, by)| (Vec3::from(*rest) + Vec3::from(*by)).into())
+                .collect();
+            let (positions, normals) = flat_shaded(&shape, &uvs, &indices)
+                .vertices
+                .iter()
+                .zip(&data.vertices)
+                .map(|(to, from)| {
+                    let position = Vec3::from(to.position) - Vec3::from(from.position);
+                    let normal = Vec3::from(to.normal) - Vec3::from(from.normal);
+                    (position.to_array(), normal.to_array())
+                })
+                .unzip();
+            MorphTarget { positions, normals }
+        })
+        .collect();
     if let Some(colors) = colors {
         let source = |at: usize| if rounded { at } else { indices[at] as usize };
         for (at, vertex) in data.vertices.iter_mut().enumerate() {
@@ -617,6 +667,7 @@ fn primitive_data(
         mesh: data,
         material: primitive.material().index(),
         influences,
+        morphs,
     })
 }
 

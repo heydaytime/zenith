@@ -4,7 +4,7 @@ use zenith_core::{Gpu, shader, wgpu};
 
 use super::{Features, MeshPipelineSpec, MeshPipelines, draw_batches};
 use crate::cascades::CASCADES;
-use crate::scene::{PbrScene, PbrWorld};
+use crate::scene::{Layer, PbrScene, PbrWorld};
 use crate::shaders::SHADOW_PARTS;
 
 pub const SHADOW_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
@@ -85,7 +85,14 @@ impl<W: PbrWorld> Pass<W> for ShadowPass {
             if enabled {
                 raster.set_bind_group(1, &scene.geometry_group, &[]);
                 raster.set_bind_group(3, &scene.shadow.cascade_groups[cascade], &[]);
-                draw_batches(&mut raster, scene, 1 + cascade, pipeline, "pbr.shadows")?;
+                draw_batches(
+                    &mut raster,
+                    scene,
+                    1 + cascade,
+                    Layer::Solid,
+                    pipeline,
+                    "pbr.shadows",
+                )?;
             }
         }
         Ok(())

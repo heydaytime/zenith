@@ -6,7 +6,7 @@ use zenith_core::{Gpu, shader, wgpu};
 
 use super::{Features, switch};
 use crate::material::Variant;
-use crate::scene::{MaterialLook, PbrScene};
+use crate::scene::{Layer, MaterialLook, PbrScene};
 use crate::shaders::{NO_PROGRAM, with_program};
 
 #[derive(Debug)]
@@ -44,6 +44,7 @@ impl MeshPipelines {
                     program,
                     coated: program > 0,
                     variant,
+                    layer: Layer::Solid,
                 })
             });
             pipelines.make(gpu, looks, Features::default());
@@ -52,7 +53,17 @@ impl MeshPipelines {
     }
 
     pub(crate) fn ready(&mut self, gpu: &Gpu, scene: &PbrScene, features: Features) {
-        self.make(gpu, scene.looks(), features);
+        let lit = self.spec.lit;
+        let looks = scene
+            .looks()
+            .filter(|look| lit || look.layer == Layer::Solid);
+        let shine = looks.clone().filter(|look| look.layer == Layer::Tint);
+        let shine = shine.map(|look| MaterialLook {
+            layer: Layer::Shine,
+            ..look
+        });
+        let looks = looks.chain(shine);
+        self.make(gpu, looks, features);
     }
 
     fn key(&self, look: MaterialLook, features: Features) -> (MaterialLook, Features) {
@@ -100,6 +111,23 @@ impl MeshPipelines {
     }
 }
 
+fn blending(layer: Layer) -> Option<wgpu::BlendState> {
+    let (src_factor, dst_factor) = match layer {
+        Layer::Solid => return None,
+        Layer::Tint => (wgpu::BlendFactor::Dst, wgpu::BlendFactor::Zero),
+        Layer::Shine => (wgpu::BlendFactor::One, wgpu::BlendFactor::One),
+    };
+    let mix = |src_factor, dst_factor| wgpu::BlendComponent {
+        src_factor,
+        dst_factor,
+        operation: wgpu::BlendOperation::Add,
+    };
+    Some(wgpu::BlendState {
+        color: mix(src_factor, dst_factor),
+        alpha: mix(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One),
+    })
+}
+
 impl MeshPipelineSpec {
     fn describe(
         &self,
@@ -113,6 +141,11 @@ impl MeshPipelineSpec {
         if self.lit {
             constants.push(switch("COATED", look.coated));
             constants.extend(features.constants());
+            constants.push(("LAYER", f64::from(look.layer as u8)));
+        }
+        let mut targets = self.targets.clone();
+        for target in targets.iter_mut().flatten() {
+            target.blend = blending(look.layer).or(target.blend);
         }
         let options = wgpu::PipelineCompilationOptions {
             constants: &constants,
@@ -137,7 +170,7 @@ impl MeshPipelineSpec {
                 module,
                 entry_point: Some(self.fragment),
                 compilation_options: options.clone(),
-                targets: &self.targets,
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,

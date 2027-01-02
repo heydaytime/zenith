@@ -59,10 +59,11 @@ numbers for the matte ones.
 | Glass | `MaterialDesc::glass`: a solid that bends light and colours it with depth, or a thin pane |
 | Opacity | `AlphaMode::Dithered` covers a share of the pixels. Averaged over frames it reads as see-through, in any order |
 | Skins | Posed on the graphics card: `add_skin`, `add_joints`, `add_skinned_mesh`, then `set_joints` on each frame |
+| Morphs | Shapes a mesh blends between: `add_morph`, `add_morphed_mesh`, then `set_morph`. Only vertices that move take memory. `add_skinned_morph` bends the result with a skeleton |
 | Copies | One draw for a batch. Each copy has its own place, colour, metalness and roughness. 32,768 by default |
 | Sun | Four shadow maps, each covering more ground than the last and moving in whole pixels, so shadows do not crawl. Edges soften with `ShadowSettings::softness` |
 | Point lights | The view is cut into 16 × 9 × 24 cells and each keeps a list of the lights that reach it. A pixel reads only its own cell. 1,024 by default |
-| Lamps | Up to 32 rectangles, discs and spots in `PbrScene::lamps`. A glossy surface shows the shape of each |
+| Lamps | Up to 64 rectangles, discs and spots in `PbrScene::lamps`. A glossy surface shows the shape of each |
 | Occlusion | From [`post`](../post/README.md), applied to the light from around, where it belongs |
 | Reflections | Traced on screen at half resolution and blended over the environment's |
 | Fog | Thicker near the ground, and brighter toward the sun |
@@ -80,6 +81,10 @@ Set `MaterialDesc::glass`. `Glass::ior` is how strongly it bends light: 1.5 for 
 White light that has gone `color_depth` units through it is `depth_color`, so a thick piece is darker than a thin one. Close the
 mesh, with its faces outward. For a sheet such as a window, set `thickness` to 0 and one layer of triangles is enough.
 `MaterialDesc::roughness` frosts it, and a base colour stains its surface.
+
+Set `Glass::blended` for a sheet that tints what is behind it: a film of water, a coloured window, a hologram. Draw a picture on it
+with its base colour and alpha. It is drawn over the finished scene, so it costs less than glass that bends light and sheets can
+cross in any order, but it does not frost or blur. `depth_color` is then its tint, whatever its thickness.
 
 Traced, glass shows what is really behind it and inside it, and its shadow takes its colour. It does not focus light into bright
 patterns. Without tracing it shows only the environment and casts no shadow.

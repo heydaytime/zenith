@@ -9,7 +9,7 @@ use super::geometry::MeshRecord;
 use crate::error::PbrError;
 use crate::pack::{Sphere, affine_rows};
 
-const SETTLING_FRAMES: u8 = 2;
+pub(crate) const SETTLING_FRAMES: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SkinId(u32);
@@ -26,7 +26,6 @@ pub struct Influence {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuInfluence {
-    vertex: u32,
     joints: [u16; 4],
     weights: [u16; 4],
 }
@@ -44,6 +43,8 @@ struct Posed {
     mesh: u32,
     source: u32,
     joints: u32,
+    morphed: Option<u32>,
+    swell: f32,
 }
 
 #[derive(Debug)]
@@ -131,7 +132,7 @@ impl Skins {
             settling: 0,
             posed: false,
             influence_buffer: buffer("pbr.influences", max_vertices, size_of::<GpuInfluence>()),
-            skinned_buffer: buffer("pbr.skinned", max_vertices, size_of::<[u32; 2]>()),
+            skinned_buffer: buffer("pbr.skinned", max_vertices, size_of::<[u32; 3]>()),
             joint_buffer: buffer("pbr.joints", max_joints, size_of::<[[f32; 4]; 3]>()),
             previous_buffer: buffer(
                 "pbr.previous_positions",
@@ -164,10 +165,9 @@ impl Skins {
                 free,
             });
         }
-        let packed: Vec<GpuInfluence> = (rest.base_vertex as u32..)
-            .zip(influences)
-            .map(|(vertex, influence)| GpuInfluence {
-                vertex,
+        let packed: Vec<GpuInfluence> = influences
+            .iter()
+            .map(|influence| GpuInfluence {
                 joints: influence.joints,
                 weights: influence
                     .weights
@@ -232,8 +232,10 @@ impl Skins {
         skin: SkinId,
         joints: JointsId,
         mesh: u32,
+        morphed: Option<(u32, u32)>,
     ) -> Result<MeshRecord, PbrError> {
         let source = &self.sources[skin.0 as usize];
+        let rest = morphed.map_or(source.rest.base_vertex as u32, |(_, vertex)| vertex);
         let free = self.max_vertices - self.vertex_cursor;
         if source.vertices > free {
             return Err(PbrError::PoolFull {
@@ -243,13 +245,14 @@ impl Skins {
             });
         }
         let first = self.poses[joints.0 as usize].start as u32;
-        let links: Vec<[u32; 2]> = (source.first_influence..)
+        let links: Vec<[u32; 3]> = (source.first_influence..)
+            .zip(rest..)
             .take(source.vertices as usize)
-            .map(|influence| [influence, first])
+            .map(|(influence, vertex)| [influence, first, vertex])
             .collect();
         gpu.queue.write_buffer(
             &self.skinned_buffer,
-            u64::from(self.vertex_cursor) * size_of::<[u32; 2]>() as u64,
+            u64::from(self.vertex_cursor) * size_of::<[u32; 3]>() as u64,
             bytemuck::cast_slice(&links),
         );
         let record = MeshRecord {
@@ -266,6 +269,8 @@ impl Skins {
             mesh,
             source: skin.0,
             joints: joints.0,
+            morphed: morphed.map(|(mesh, _)| mesh),
+            swell: 0.0,
         });
         self.posed = true;
         Ok(record)
@@ -282,6 +287,15 @@ impl Skins {
         }
         self.max_vertices -= vertices;
         Ok(self.max_vertices)
+    }
+
+    pub(crate) fn swell(&mut self, morphed: u32, swell: f32) {
+        for posed in &mut self.meshes {
+            if posed.morphed == Some(morphed) {
+                posed.swell = swell;
+                self.posed = true;
+            }
+        }
     }
 
     pub(crate) fn moving(&self) -> u32 {
@@ -307,6 +321,10 @@ impl Skins {
                 .reach
                 .iter()
                 .filter_map(|(joint, sphere)| {
+                    let sphere = Sphere {
+                        radius: sphere.radius + skinned.swell,
+                        ..*sphere
+                    };
                     Some(sphere.transformed(joints.get(usize::from(*joint))?))
                 });
             if let Some(sphere) = surround(spheres) {

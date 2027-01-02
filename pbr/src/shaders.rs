@@ -18,6 +18,7 @@ pub const FORWARD: &str = include_str!("shaders/forward.wgsl");
 pub const PREPASS: &str = include_str!("shaders/prepass.wgsl");
 pub const REFLECT: &str = include_str!("shaders/reflect.wgsl");
 pub const SHADOW: &str = include_str!("shaders/shadow.wgsl");
+pub const MORPH: &str = include_str!("shaders/morph.wgsl");
 pub const SKIN: &str = include_str!("shaders/skin.wgsl");
 pub const BEND: &str = include_str!("shaders/bend.wgsl");
 pub const CLUSTER: &str = include_str!("shaders/cluster.wgsl");
@@ -48,6 +49,7 @@ pub const fn traced_parts(bounce: &'static str) -> [&'static str; 13] {
 pub const PREPASS_PARTS: [&str; 6] = [GLOBALS, MATH, COLOR, COMMON, MATERIAL, PREPASS];
 pub const SHADOW_PARTS: [&str; 5] = [GLOBALS, COLOR, COMMON, MATERIAL, SHADOW];
 pub const REFLECT_PARTS: [&str; 5] = [GLOBALS, FULLSCREEN, MATH, SHADING, REFLECT];
+pub const MORPH_PARTS: [&str; 1] = [MORPH];
 pub const SKIN_PARTS: [&str; 1] = [SKIN];
 pub const BEND_PARTS: [&str; 2] = [GLOBALS, BEND];
 pub const CLUSTER_PARTS: [&str; 3] = [GLOBALS, SHADING, CLUSTER];
@@ -81,6 +83,7 @@ mod tests {
         }
         check_wgsl("pbr.prepass", &with_program(&PREPASS_PARTS, NO_PROGRAM)).unwrap();
         check_wgsl("pbr.shadow", &with_program(&SHADOW_PARTS, NO_PROGRAM)).unwrap();
+        check_wgsl("pbr.morph", &MORPH_PARTS).unwrap();
         check_wgsl("pbr.skin", &SKIN_PARTS).unwrap();
         let still = "fn program_bend(p: vec3f, n: vec3f, time: f32) -> f32 { return 0.0; }";
         check_wgsl("pbr.bend", &with_program(&BEND_PARTS, still)).unwrap();

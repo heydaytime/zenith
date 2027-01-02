@@ -126,6 +126,8 @@ impl Studio {
             PbrConfig {
                 trace,
                 max_instances: 1024,
+                max_skinned_vertices: 1 << 18,
+                max_joints: 1024,
                 environment_size: 128,
                 ..PbrConfig::default()
             },

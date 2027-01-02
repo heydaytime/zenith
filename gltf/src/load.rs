@@ -7,7 +7,7 @@ use zenith_core::assets::{
 use zenith_core::glam::{Affine3A, Vec3};
 use zenith_pbr::material::{MaterialDesc, TextureSource};
 use zenith_pbr::pack::Sphere;
-use zenith_pbr::{BatchId, Instance, MaterialId, MeshId, PbrScene, SkinId};
+use zenith_pbr::{BatchId, Instance, MaterialId, MeshId, MorphId, PbrScene, SkinId};
 
 use crate::error::GltfError;
 use crate::parse::{
@@ -22,6 +22,7 @@ pub struct ModelDraw {
     pub look: Option<usize>,
     pub node: usize,
     pub skin: Option<(SkinId, usize)>,
+    pub morph: Option<MorphId>,
     pub transform: Affine3A,
 }
 
@@ -140,19 +141,25 @@ impl Model {
             } else {
                 Some(scene.add_skin(gpu, mesh, &primitive.mesh, &primitive.influences)?)
             };
-            meshes.push((mesh, material, primitive.material, skin));
+            let morph = if primitive.morphs.is_empty() {
+                None
+            } else {
+                Some(scene.add_morph(gpu, mesh, &primitive.mesh, &primitive.morphs)?)
+            };
+            meshes.push((mesh, material, primitive.material, skin, morph));
         }
         let draws: Vec<ModelDraw> = data
             .draws
             .iter()
             .map(|draw| {
-                let (mesh, material, look, skin) = meshes[draw.primitive];
+                let (mesh, material, look, skin, morph) = meshes[draw.primitive];
                 ModelDraw {
                     mesh,
                     material,
                     look,
                     node: draw.node,
                     skin: skin.zip(draw.skin),
+                    morph,
                     transform: draw.transform,
                 }
             })

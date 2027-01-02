@@ -5,7 +5,9 @@ use zenith_core::glam::{Affine3A, Quat, UVec2, Vec3};
 use zenith_core::mesh::{MeshData, TorusKnot, cube, plane, torus_knot, uv_sphere};
 use zenith_headless::HeadlessError;
 use zenith_pbr::material::{Glass, MaterialDesc};
-use zenith_pbr::{Influence, Instance, JointsId, Lamp, LampShape, PbrConfig, PbrScene, Sun};
+use zenith_pbr::{
+    Influence, Instance, JointsId, Lamp, LampShape, MeshId, MorphTarget, PbrConfig, PbrScene, Sun,
+};
 use zenith_rays::{Stage, Studio, StudioError};
 
 const SIZE: UVec2 = UVec2::new(1920, 1080);
@@ -267,6 +269,31 @@ fn crowd(studio: &Studio) -> Result<(Stage, JointsId), Failure> {
     Ok((studio.stage(scene, camera), joints))
 }
 
+fn shapes(studio: &Studio, ball: &MeshData, targets: u16) -> Result<(Stage, MeshId), Failure> {
+    let mut scene = studio.scene(true, |_| Vec3::splat(0.5));
+    let look = scene.add_material(studio.gpu(), paint([0.5; 3], 0.0, 0.8))?;
+    let rest = scene.add_mesh(studio.gpu(), ball)?;
+    let shapes: Vec<MorphTarget> = (0..targets)
+        .map(|target| {
+            let turn = f32::from(target);
+            let positions = ball.vertices.iter().map(|vertex| {
+                let lift = 0.1 * (vertex.position[1] * 9.0 + turn).sin();
+                vertex.normal.map(|part| part * lift)
+            });
+            MorphTarget {
+                positions: positions.collect(),
+                normals: Vec::new(),
+            }
+        })
+        .collect();
+    let morph = scene.add_morph(studio.gpu(), rest, ball, &shapes)?;
+    let mesh = scene.add_morphed_mesh(studio.gpu(), morph)?;
+    let batch = scene.add_batch(mesh, look, 1, true)?;
+    scene.push_instance(batch, &Instance::new(Affine3A::IDENTITY))?;
+    let camera = Camera::look_at(Vec3::new(0.0, 1.0, 4.0), Vec3::ZERO, Vec3::Y);
+    Ok((studio.stage(scene, camera), mesh))
+}
+
 #[expect(clippy::print_stdout, reason = "the timings are this tool's output")]
 fn main() -> Result<(), Failure> {
     let out = std::env::args_os()
@@ -286,6 +313,26 @@ fn main() -> Result<(), Failure> {
         let picture = studio.film(&mut stage, SIZE, 32, pose)?;
         let each = picture.took.as_secs_f64() * 1000.0 / 32.0;
         println!("600 skinned parts, moving {moving}: {each:.2} ms each");
+    }
+    for (ball, targets) in [
+        (uv_sphere(1.0, 512, 256), 2_u16),
+        (uv_sphere(1.0, 128, 64), 298),
+    ] {
+        let (mut stage, mesh) = shapes(&studio, &ball, targets)?;
+        let gpu = studio.gpu().clone();
+        for moving in [false, true] {
+            let pose = |scene: &mut PbrScene, sample: u32| {
+                if moving {
+                    let weight = 0.01 * (sample % 8) as f32;
+                    scene.set_morph(&gpu, mesh, &vec![weight; usize::from(targets)])?;
+                }
+                Ok(())
+            };
+            let picture = studio.film(&mut stage, SIZE, 32, pose)?;
+            let each = picture.took.as_secs_f64() * 1000.0 / 32.0;
+            let vertices = ball.vertices.len();
+            println!("{targets} shapes of {vertices} vertices, moving {moving}: {each:.2} ms each");
+        }
     }
     for (name, trace, bounce, glazed) in [
         ("plain", false, false, false),

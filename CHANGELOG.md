@@ -2,6 +2,11 @@
 
 ## Next
 
+- Blend a mesh between shapes. `PbrScene::add_morph` takes the shapes and `set_morph` their weights, on the graphics card, alone or
+  under a skeleton. `zenith-gltf` reads morph targets and the clips that move them. Room for the result comes out of
+  `PbrConfig::max_skinned_vertices`.
+- Tint a scene through a sheet. Set `Glass::blended` for a film of water, a coloured window or a hologram. It is drawn over what is
+  behind it, in any order, and throws a coloured shadow when traced.
 - Make glass. Set `MaterialDesc::glass` for a solid that bends light and takes its colour from its depth, or a thin pane, clear or
   frosted. In a traced scene it shows what is behind it and throws a coloured shadow. In the browser it shows the surroundings
   alone. `zenith-gltf` reads it from a model.

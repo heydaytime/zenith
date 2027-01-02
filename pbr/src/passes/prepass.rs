@@ -6,7 +6,7 @@ use super::{
     ALBEDO_FORMAT, Features, MeshPipelineSpec, MeshPipelines, NORMALS_FORMAT, PbrTargets,
     VELOCITY_FORMAT, draw_batches,
 };
-use crate::scene::{CAMERA_VIEW, PbrScene, PbrWorld};
+use crate::scene::{CAMERA_VIEW, Layer, PbrScene, PbrWorld};
 use crate::shaders::PREPASS_PARTS;
 
 #[derive(Debug)]
@@ -77,6 +77,13 @@ impl<W: PbrWorld> Pass<W> for PrepassPass {
         let pipeline = |look| self.pipelines.get(look, Features::default());
         let raster = cx.raster()?;
         raster.set_bind_group(1, &scene.geometry_group, &[]);
-        draw_batches(raster, scene, CAMERA_VIEW, pipeline, "pbr.prepass")
+        draw_batches(
+            raster,
+            scene,
+            CAMERA_VIEW,
+            Layer::Solid,
+            pipeline,
+            "pbr.prepass",
+        )
     }
 }

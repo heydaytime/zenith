@@ -8,6 +8,7 @@ pub const FLAG_DOUBLE_SIDED: u32 = 4;
 pub const FLAG_DITHERED: u32 = 8;
 pub const FLAG_PLAIN_VERTICES: u32 = 16;
 const FLAG_COAT_MAP: u32 = 1 << 5;
+const FLAG_BLENDED: u32 = 1 << 6;
 
 pub fn gltf_tangents(mesh: &mut MeshData) {
     mesh.compute_tangents();
@@ -114,6 +115,7 @@ pub struct Glass {
     pub thickness: f32,
     pub depth_color: [f32; 3],
     pub color_depth: f32,
+    pub blended: bool,
 }
 
 impl Default for Glass {
@@ -124,14 +126,16 @@ impl Default for Glass {
             thickness: 1.0,
             depth_color: [1.0; 3],
             color_depth: f32::INFINITY,
+            blended: false,
         }
     }
 }
 
 impl Glass {
     fn absorption(&self) -> [f32; 3] {
+        let depth = if self.blended { 1.0 } else { self.color_depth };
         self.depth_color
-            .map(|kept| -kept.clamp(1e-4, 1.0).ln() / self.color_depth.max(1e-4))
+            .map(|kept| -kept.clamp(1e-4, 1.0).ln() / depth.max(1e-4))
     }
 }
 
@@ -257,6 +261,9 @@ impl MaterialDesc {
             share: 0.0,
             ..Glass::default()
         });
+        if glass.blended {
+            flags |= FLAG_BLENDED;
+        }
         GpuMaterial {
             base_color: self.base_color,
             emissive: self.emissive,

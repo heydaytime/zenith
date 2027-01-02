@@ -42,6 +42,7 @@ const FLAG_NORMAL_MAP: u32 = 1u;
 const FLAG_DITHERED: u32 = 8u;
 const FLAG_PLAIN_VERTICES: u32 = 16u;
 const FLAG_COAT_MAP: u32 = 32u;
+const FLAG_BLENDED: u32 = 64u;
 
 override ALPHA_MASK: bool = false;
 override BY_NORMALS: bool = false;

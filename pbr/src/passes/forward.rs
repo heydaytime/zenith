@@ -1,14 +1,14 @@
 use std::borrow::Cow;
 
 use zenith_core::camera::DEPTH_FORMAT;
-use zenith_core::graph::{ColorLoad, Pass, PassCx, PassError, PassIo, ResizeCx, TargetId};
+use zenith_core::graph::{ColorLoad, Pass, PassCx, PassError, PassIo, Raster, ResizeCx, TargetId};
 use zenith_core::pipeline::RenderPipeline;
 use zenith_core::{Gpu, shader, wgpu};
 
 use super::{Features, MeshPipelineSpec, MeshPipelines, PbrTargets, draw_batches};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::hits::hit_programs;
-use crate::scene::{CAMERA_VIEW, LightingBindings, PbrScene, PbrWorld};
+use crate::scene::{CAMERA_VIEW, Layer, LightingBindings, PbrScene, PbrWorld};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shaders::{BOUNCE, UNBOUNCED, traced_parts};
 use crate::shaders::{FORWARD_PARTS, NO_PROGRAM, with_program};
@@ -177,9 +177,13 @@ impl<W: PbrWorld> Pass<W> for ForwardPass {
             raster.set_bind_group(4, group, &[]);
         }
         let pipeline = |look| self.pipelines.get(look, features);
-        draw_batches(raster, scene, CAMERA_VIEW, pipeline, "pbr.forward")?;
+        let draw = |raster: &mut Raster<'_>, layer| {
+            draw_batches(raster, scene, CAMERA_VIEW, layer, pipeline, "pbr.forward")
+        };
+        draw(raster, Layer::Solid)?;
         raster.set_pipeline(self.sky.get()?);
         raster.fullscreen();
-        Ok(())
+        draw(raster, Layer::Tint)?;
+        draw(raster, Layer::Shine)
     }
 }

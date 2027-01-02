@@ -60,6 +60,12 @@ struct Shaded {
 
 override COATED: bool = true;
 override GLASS: bool = true;
+override LAYER: u32 = 0u;
+
+fn pane_tint(material: u32, base: vec3f) -> vec3f {
+    let through = exp(-materials[material].absorption);
+    return select(base, through, (materials[material].flags & FLAG_BLENDED) != 0u);
+}
 
 fn fresnel_of(cosine: f32, into: f32) -> f32 {
     let bent = (1.0 - cosine * cosine) / (into * into);

@@ -1,6 +1,7 @@
 mod bends;
 mod environment;
 mod geometry;
+mod morphs;
 #[cfg(not(target_arch = "wasm32"))]
 mod rays;
 mod resources;
@@ -15,6 +16,8 @@ pub use geometry::{
 };
 
 pub use bends::{BEND_ROWS, BendId};
+pub(crate) use morphs::Morphed;
+pub use morphs::{MorphId, MorphTarget};
 pub use skins::{Influence, JointsId, SkinId};
 
 use zenith_core::assets::AssetServer;
@@ -203,6 +206,15 @@ pub(crate) struct MaterialLook {
     pub program: usize,
     pub coated: bool,
     pub variant: Variant,
+    pub layer: Layer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Layer {
+    #[default]
+    Solid,
+    Tint,
+    Shine,
 }
 
 impl MaterialLook {
@@ -217,6 +229,10 @@ impl MaterialSlot {
         self.desc.glass.is_some()
     }
 
+    pub(crate) fn is_blended(&self) -> bool {
+        self.desc.glass.is_some_and(|glass| glass.blended)
+    }
+
     pub(crate) fn look(&self) -> MaterialLook {
         let program = self
             .desc
@@ -226,6 +242,11 @@ impl MaterialSlot {
             program,
             coated: program > 0 || self.desc.coat > 0.0,
             variant: self.variant,
+            layer: if self.is_blended() {
+                Layer::Tint
+            } else {
+                Layer::Solid
+            },
         }
     }
 }
@@ -248,6 +269,7 @@ pub struct PbrScene {
     pub(crate) skins: Skins,
     pub(crate) bends: Vec<bends::Bent>,
     pub(crate) bend_programs: Vec<String>,
+    pub(crate) morphs: morphs::Morphs,
     pub(crate) materials: Vec<MaterialSlot>,
     material_buffer: TrackedBuffer,
     pub(crate) programs: Vec<String>,
@@ -459,6 +481,7 @@ impl PbrScene {
             skins,
             bends: Vec::new(),
             bend_programs: Vec::new(),
+            morphs: morphs::Morphs::default(),
             materials: Vec::with_capacity(config.max_materials as usize),
             material_buffer,
             programs: Vec::new(),
@@ -521,7 +544,7 @@ impl PbrScene {
         joints: JointsId,
     ) -> Result<MeshId, PbrError> {
         let mesh = self.geometry.meshes.len() as u32;
-        let record = self.skins.add_mesh(gpu, skin, joints, mesh)?;
+        let record = self.skins.add_mesh(gpu, skin, joints, mesh, None)?;
         Ok(self.geometry.adopt(record))
     }
 
@@ -568,6 +591,45 @@ impl PbrScene {
             Some(bent) => bent.set_rows(gpu, rows),
             None => Ok(()),
         }
+    }
+
+    pub fn add_skinned_morph(
+        &mut self,
+        gpu: &Gpu,
+        skin: SkinId,
+        joints: JointsId,
+        morphed: MeshId,
+    ) -> Result<MeshId, PbrError> {
+        let mesh = self.geometry.meshes.len() as u32;
+        let rest = (morphed.0, self.mesh(morphed).base_vertex as u32);
+        let record = self.skins.add_mesh(gpu, skin, joints, mesh, Some(rest))?;
+        Ok(self.geometry.adopt(record))
+    }
+
+    pub fn add_morph(
+        &mut self,
+        gpu: &Gpu,
+        rest: MeshId,
+        mesh: &MeshData,
+        targets: &[MorphTarget],
+    ) -> Result<MorphId, PbrError> {
+        let rest = *self.mesh(rest);
+        self.morphs.add(gpu, rest, mesh, targets)
+    }
+
+    pub fn add_morphed_mesh(&mut self, gpu: &Gpu, morph: MorphId) -> Result<MeshId, PbrError> {
+        let out = self.skins.take_from_end(self.morphs.vertices(morph))?;
+        let mesh = self.geometry.meshes.len() as u32;
+        let record = self.morphs.add_mesh(gpu, morph, mesh, out);
+        Ok(self.geometry.adopt(record))
+    }
+
+    pub fn set_morph(&mut self, gpu: &Gpu, mesh: MeshId, weights: &[f32]) -> Result<(), PbrError> {
+        if let Some((sphere, swell)) = self.morphs.set_weights(gpu, mesh.0, weights)? {
+            self.geometry.reshape(mesh.0, sphere);
+            self.skins.swell(mesh.0, swell);
+        }
+        Ok(())
     }
 
     pub fn set_joints(
@@ -827,7 +889,11 @@ impl PbrScene {
             self.frusta[1 + index] = Frustum::shadow_volume(&cascade.view_proj);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.place_rays(gpu, self.skins.posed || !self.bends.is_empty());
+        self.place_rays(
+            gpu,
+            self.skins.posed || self.morphs.posed() || !self.bends.is_empty(),
+        );
+        self.morphs.advance();
         let geometry = &mut self.geometry;
         self.skins
             .upload(gpu, |mesh, sphere| geometry.reshape(mesh, sphere));
@@ -860,7 +926,7 @@ impl PbrScene {
         Ok(())
     }
 
-    pub(crate) fn looks(&self) -> impl Iterator<Item = MaterialLook> + '_ {
+    pub(crate) fn looks(&self) -> impl Iterator<Item = MaterialLook> + Clone + '_ {
         self.materials.iter().map(MaterialSlot::look)
     }
 

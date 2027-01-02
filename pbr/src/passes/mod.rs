@@ -4,6 +4,7 @@ mod bounce;
 mod clusters;
 mod forward;
 mod ibl;
+mod morph;
 mod pipelines;
 mod prepass;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,6 +19,7 @@ pub use bounce::BouncePass;
 pub use clusters::ClusterPass;
 pub use forward::ForwardPass;
 pub use ibl::IblPass;
+pub use morph::MorphPass;
 pub use prepass::PrepassPass;
 #[cfg(not(target_arch = "wasm32"))]
 pub use rays::RayPass;
@@ -30,7 +32,7 @@ use zenith_core::pipeline::StillCompiling;
 use zenith_core::{Gpu, wgpu};
 use zenith_post::{AoInputs, AoOutput, AoSettings, Getter, Gtao};
 
-use crate::scene::{CAMERA_VIEW, MaterialLook, MaterialSlot, PbrScene, PbrWorld};
+use crate::scene::{CAMERA_VIEW, Layer, MaterialLook, MaterialSlot, PbrScene, PbrWorld};
 pub(crate) use pipelines::{MeshPipelineSpec, MeshPipelines};
 
 pub const NORMALS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -95,6 +97,7 @@ pub fn add_passes<W: PbrWorld>(
         albedo,
     };
     let ibl = graph.add_pass(IblPass::new(gpu, scene));
+    graph.add_pass(MorphPass::new(gpu));
     graph.add_pass(SkinPass::new(gpu, scene));
     if scene.bends_meshes() {
         graph.add_pass(BendPass::new(gpu, scene));
@@ -220,6 +223,7 @@ pub(crate) fn draw_batches<'a>(
     raster: &mut Raster<'_>,
     scene: &PbrScene,
     view: usize,
+    layer: Layer,
     pipeline: impl Fn(MaterialLook) -> Result<&'a wgpu::RenderPipeline, StillCompiling>,
     pass: &'static str,
 ) -> Result<(), PassError> {
@@ -236,10 +240,14 @@ pub(crate) fn draw_batches<'a>(
             continue;
         }
         let slot = &scene.materials[batch.material.0 as usize];
-        if view != CAMERA_VIEW && slot.is_glass() {
+        let hidden = view != CAMERA_VIEW && slot.is_glass();
+        if hidden || slot.is_blended() == (layer == Layer::Solid) {
             continue;
         }
-        let look = slot.look();
+        let look = MaterialLook {
+            layer,
+            ..slot.look()
+        };
         if bound_look != Some(look) {
             raster.set_pipeline(pipeline(look)?);
             bound_look = Some(look);
